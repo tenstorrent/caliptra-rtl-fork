@@ -61,11 +61,13 @@ requires:
   - csrng
   - aes
   - sha3_ctrl
+  - entropy_combiner
 targets:
   rtl:
     directories: [$COMPILE_ROOT/rtl]
     files:
       - $COMPILE_ROOT/rtl/caliptra_top.sv
+      - $COMPILE_ROOT/rtl/boot_flow_monitor.sv
     tops: [caliptra_top]
   rtl_lint:
     waiver_files:
@@ -73,6 +75,7 @@ targets:
     options:
       - '+define+CALIPTRA_INTERNAL_TRNG'
       - '+define+CALIPTRA_AXI_DMA_ADDR_WIDTH=32'
+      - '+define+RV_TOP=caliptra_top.rvtop'
   cdc:
     tcl_files:
       - $COMPILE_ROOT/config/cdc/integration_top.constraints.tcl
@@ -109,11 +112,13 @@ requires:
   - csrng
   - aes
   - sha3_ctrl
+  - entropy_combiner
 targets:
   rtl:
     directories: [$COMPILE_ROOT/rtl]
     files:
       - $COMPILE_ROOT/rtl/caliptra_top.sv
+      - $COMPILE_ROOT/rtl/boot_flow_monitor.sv
     tops: [caliptra_top]
   rtl_lint:
     waiver_files:
@@ -121,6 +126,7 @@ targets:
     options:
       - '+define+CALIPTRA_INTERNAL_TRNG'
       - '+define+CALIPTRA_AXI_DMA_ADDR_WIDTH=32'
+      - '+define+RV_TOP=caliptra_top.rvtop'
   cdc:
     tcl_files:
       - $COMPILE_ROOT/config/cdc/integration_top.constraints.tcl
@@ -224,17 +230,14 @@ targets:
         echo "[PRE-EXEC] Copying mldsa directed vector to ${pwd}"
         cp $COMPILE_ROOT/../mldsa/tb/smoke_test_mldsa_vector.hex .
 
-        echo "[PRE-EXEC] Checking ML-KEM python vector generator…"
-        if [[ -d "$MSFT_SCRIPTS_DIR/models/ml-kem" ]]; then
-          echo "[PRE-EXEC] Found ML-KEM python generator — copying…"
-          cp -r $MSFT_SCRIPTS_DIR/models/ml-kem .
-          mkdir -p ml-kem/tv
-        else
-          echo "[PRE-EXEC] Python generator NOT found — using fixed ML-KEM vectors"
-          cp -r $COMPILE_ROOT/../integration/tb/vectors/ml_kem_fixed .
-        fi
+        echo "[PRE-EXEC] Copying ML-KEM python vector generator to ${pwd}"
+        mkdir -p ml-kem/tv
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/random_test_ml_kem.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/ml_kem.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/Module.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/utils.py ml-kem/
 
-    post_exec: 'rm -r ./ml-kem && if [[ -f ./cm.log ]]; then rm ./cm.log; else echo "Did not find cm.log"; fi'
+    post_exec: 'if [[ -f ./cm.log ]]; then rm ./cm.log; else echo "Did not find cm.log"; fi'
                 
 global:
   tool:
@@ -243,6 +246,8 @@ global:
         - '-assert svaext'
 #        - '+define+CALIPTRA_INTERNAL_TRNG'
         - +define+CALIPTRA_TOP_TB
+        - +define+CALIPTRA_TOP=caliptra_top_tb
+        - +define+RV_TOP=caliptra_top_tb.caliptra_top_dut.rvtop
         - +define+CLP_ASSERT_ON
         - +define+ABR_ASSERT_ON
         - +define+SIMULATION
@@ -300,23 +305,23 @@ targets:
         echo "[PRE-EXEC] Copying mldsa directed vector to ${pwd}"
         cp $COMPILE_ROOT/../mldsa/tb/smoke_test_mldsa_vector.hex .
 
-        echo "[PRE-EXEC] Checking ML-KEM python vector generator…"
-        if [[ -d "$MSFT_SCRIPTS_DIR/models/ml-kem" ]]; then
-          echo "[PRE-EXEC] Found ML-KEM python generator — copying…"
-          cp -r $MSFT_SCRIPTS_DIR/models/ml-kem .
-          mkdir -p ml-kem/tv
-        else
-          echo "[PRE-EXEC] Python generator NOT found — using fixed ML-KEM vectors"
-          cp -r $COMPILE_ROOT/../integration/tb/vectors/ml_kem_fixed .
-        fi
+        echo "[PRE-EXEC] Copying ML-KEM python vector generator to ${pwd}"
+        mkdir -p ml-kem/tv
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/random_test_ml_kem.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/ml_kem.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/Module.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/utils.py ml-kem/
 
-    post_exec: 'rm -r ./ml-kem && if [[ -f ./cm.log ]]; then rm ./cm.log; else echo "Did not find cm.log"; fi'
+    post_exec: 'if [[ -f ./cm.log ]]; then rm ./cm.log; else echo "Did not find cm.log"; fi'
 
 global:
   tool:
     vcs:
       default:
         - '-assert svaext'
+        - '+define+CALIPTRA_TOP_TB'
+        - '+define+CALIPTRA_TOP=caliptra_top_tb'
+        - '+define+RV_TOP=caliptra_top_tb.caliptra_top_dut.rvtop'
         - +define+CLP_ASSERT_ON
         - +define+ABR_ASSERT_ON
         - +define+SIMULATION
@@ -365,17 +370,14 @@ targets:
         echo "[PRE-EXEC] Copying mldsa directed vector to ${pwd}"
         cp $COMPILE_ROOT/../mldsa/tb/smoke_test_mldsa_vector.hex .
 
-        echo "[PRE-EXEC] Checking ML-KEM python vector generator…"
-        if [[ -d "$MSFT_SCRIPTS_DIR/models/ml-kem" ]]; then
-          echo "[PRE-EXEC] Found ML-KEM python generator — copying…"
-          cp -r $MSFT_SCRIPTS_DIR/models/ml-kem .
-          mkdir -p ml-kem/tv
-        else
-          echo "[PRE-EXEC] Python generator NOT found — using fixed ML-KEM vectors"
-          cp -r $COMPILE_ROOT/../integration/tb/vectors/ml_kem_fixed .
-        fi
+        echo "[PRE-EXEC] Copying ML-KEM python vector generator to ${pwd}"
+        mkdir -p ml-kem/tv
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/random_test_ml_kem.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/ml_kem.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/Module.py ml-kem/
+        cp $COMPILE_ROOT/../../submodules/adams-bridge/src/abr_top/uvmf/ML_KEM_ref/ml-kem/utils.py ml-kem/
         
-    post_exec: 'rm -r ./ml-kem && if [[ -f ./cm.log ]]; then rm ./cm.log; else echo "Did not find cm.log"; fi'
+    post_exec: 'if [[ -f ./cm.log ]]; then rm ./cm.log; else echo "Did not find cm.log"; fi'
                 
 global:
   tool:
@@ -385,6 +387,8 @@ global:
         - '+define+CALIPTRA_MODE_SUBSYSTEM'
         - '+define+CALIPTRA_INTERNAL_TRNG'
         - '+define+CALIPTRA_TOP_TB'
+        - '+define+CALIPTRA_TOP=caliptra_top_tb'
+        - '+define+RV_TOP=caliptra_top_tb.caliptra_top_dut.rvtop'
         - '+define+CLP_ASSERT_ON'
         - '+define+ABR_ASSERT_ON'
         - +define+SIMULATION

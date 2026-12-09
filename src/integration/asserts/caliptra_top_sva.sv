@@ -20,11 +20,7 @@
 //`include "kv_defines_pkg.sv"
 //`include "doe_defines_pkg.sv"
 `ifndef CPTRA_TB_TOP_NAME
-  `ifdef UVMF_CALIPTRA_TOP
-    `define CPTRA_TB_TOP_NAME hdl_top
-  `else
-    `define CPTRA_TB_TOP_NAME caliptra_top_tb
-  `endif
+  `define CPTRA_TB_TOP_NAME `CALIPTRA_TOP
 `endif
 `ifndef CPTRA_TOP_PATH
   `define CPTRA_TOP_PATH      `CPTRA_TB_TOP_NAME.caliptra_top_dut
@@ -50,6 +46,7 @@
 `define SHA256_PATH         `CPTRA_TOP_PATH.sha256.sha256_inst
 `define SHA512_MASKED_PATH  `CPTRA_TOP_PATH.ecc_top1.ecc_dsa_ctrl_i.ecc_hmac_drbg_interface_i.hmac_drbg_i.HMAC_K.u_sha512_core_h1
 `define SOC_IFC_TOP_PATH    `CPTRA_TOP_PATH.soc_ifc_top1
+`define MBOX_PATH           `SOC_IFC_TOP_PATH.i_mbox
 `define AXI_DMA_CTRL_PATH   `SOC_IFC_TOP_PATH.i_axi_dma.i_axi_dma_ctrl
 `define WDT_PATH            `SOC_IFC_TOP_PATH.i_wdt
 `define ABR_RAMS_PATH       `SERVICES_PATH.abr_mem_top_inst
@@ -76,6 +73,7 @@ module caliptra_top_sva
   import kv_defines_pkg::*;
   import axi_dma_reg_pkg::*;
   import keymgr_pkg::*;
+  import caliptra_prim_mubi_pkg::*;
   ();
 
   //TODO: pass these parameters from their architecture into here
@@ -91,6 +89,10 @@ module caliptra_top_sva
   localparam SHA256_DIG_NUM_DWORDS    = 8;    //`SHA256_PATH.DIG_NUM_DWORDS;
   localparam SHA256_BLOCK_NUM_DWORDS  = 16;   //`SHA256_PATH.BLOCK_NUM_DWORDS;
   localparam DOE_256_NUM_ROUNDS       = 14;   //`DOE_INST_PATH.i_doe_core_cbc.keymem.DOE_256_NUM_ROUNDS
+
+  // Local boolean signals for debug_locked (validation collateral — reduce MuBi4 once here)
+  logic debug_unlocked_latched = mubi4_test_false_strict(`CPTRA_TOP_PATH.cptra_security_state_Latched.debug_locked);
+  logic debug_unlocked_input   = mubi4_test_false_strict(`CPTRA_TOP_PATH.security_state.debug_locked);
   localparam SEED_NUM_DWORDS = 8;
   localparam MSG_NUM_DWORDS = 16;
   localparam PRIVKEY_NUM_DWORDS = 1224;
@@ -108,6 +110,46 @@ module caliptra_top_sva
   localparam MLDSA_ENTROPY_NUM_DWORDS   = 16;
   localparam MLDSA_SIGN_RND_NUM_DWORDS  = 8; 
 
+
+  // What: An ECC read-check may only follow a genuine mailbox SRAM read.
+  // Why: The mailbox DMA write path must not trigger the ECC read-check on a write.
+  // Timing: 1 cycle because the ECC check is sampled from the prior request cycle.
+  `CALIPTRA_ASSERT(MboxEccCheckFollowsSramRead_A,
+      `MBOX_PATH.sram_rd_ecc_en |-> $past(`MBOX_PATH.mbox_sram_req_cs & ~`MBOX_PATH.mbox_sram_req_we),
+      `MBOX_PATH.clk, ~`MBOX_PATH.rst_b);
+
+  // What: Any mailbox SRAM write must not generate an ECC read-check on the next cycle.
+  // Why: The #1183 regression was caused by a DMA write into mailbox SRAM.
+  // Timing: 1 cycle because the read-check is sampled from the prior request cycle.
+  `CALIPTRA_ASSERT(MboxSramWriteNoEccCheck_A,
+      $past(`MBOX_PATH.mbox_sram_req_cs & `MBOX_PATH.mbox_sram_req_we) |-> !`MBOX_PATH.sram_rd_ecc_en,
+      `MBOX_PATH.clk, ~`MBOX_PATH.rst_b);
+
+  // What: ECC decode inputs must be known whenever a read-check is enabled.
+  // Why: The SRAM model returns X on non-read cycles; unknown inputs must not be consumed.
+  // Timing: 0 cycles because the property is checked on the same cycle as the enable.
+  `CALIPTRA_ASSERT(MboxEccInputKnown_A,
+      `MBOX_PATH.sram_rd_ecc_en |-> (!$isunknown(`MBOX_PATH.sram_rdata) && !$isunknown(`MBOX_PATH.sram_rdata_ecc)),
+      `MBOX_PATH.clk, ~`MBOX_PATH.rst_b);
+
+  // What: Cover the DMA-write-into-mailbox path that triggered the regression.
+  // Why: This prevents a false pass when the functional path is never exercised.
+  // Timing: 0 cycles because the cover is sampled on the write cycle itself.
+  MboxDmaSramWrite_C: cover property (@(posedge `MBOX_PATH.clk) disable iff (~`MBOX_PATH.rst_b)
+      `MBOX_PATH.dma_sram_req_dv_q && `MBOX_PATH.dma_sram_req_write && `MBOX_PATH.mbox_sram_req_cs && `MBOX_PATH.mbox_sram_req_we);
+
+  // What: Cover the protocol/pointer-path analog of the #1183 hazard: a genuine mailbox
+  //       SRAM write (mbox_protocol_sram_we, i.e. inc_wrptr) landing in the same cycle as
+  //       a mailbox SRAM read/pointer-reset request (mbox_protocol_sram_rd, i.e.
+  //       inc_rdptr | rst_mbox_rdptr). This can arise if the current lock-holder (uC, SoC,
+  //       or TAP) issues an out-of-order datain/wrptr-increment write in the same cycle its
+  //       own status/execute write causes an EXECUTE-state transition arc to fire.
+  // Why: If reachable, this is the same failure signature as #1183 (a write cycle
+  //      simultaneously satisfying a read-enable term) via a different trigger than DMA.
+  //      MboxSramWriteNoEccCheck_A above is the decisive pass/fail check for this path.
+  // Timing: 0 cycles because the cover is sampled on the overlap cycle itself.
+  MboxProtocolWriteReadOverlap_C: cover property (@(posedge `MBOX_PATH.clk) disable iff (~`MBOX_PATH.rst_b)
+      `MBOX_PATH.mbox_protocol_sram_we && `MBOX_PATH.mbox_protocol_sram_rd);
 
   //Create a flopped version of hmac kv_data_present to be used to disable tag write OCP SVAs in case result is not expected to go to KV
   logic hmac_kv_data_present_f;
@@ -204,32 +246,34 @@ module caliptra_top_sva
                                           )
                             else $display("SVA ERROR: AHB address not valid in keyvault");
 
-  // Single comprehensive function that handles both debug modes
-  //Adding a check because verilator is calling this function and the below display call happens
-  //This ensures that the function was called appropriately
-  function automatic logic check_all_kv_debug_values();
+  // Per-slot function to check debug flush value for a single KV entry
+  // Verifies all dwords in the given entry match the expected debug value
+  function automatic logic check_kv_slot_debug_value(int entry);
     logic sel_value = `KEYVAULT_PATH.kv_reg_hwif_out.CLEAR_SECRETS.sel_debug_value.value;
     logic [31:0] expected_value = sel_value ? CLP_DEBUG_MODE_KV_1 : CLP_DEBUG_MODE_KV_0;
-    if ((!`CPTRA_TOP_PATH.cptra_security_state_Latched.debug_locked || `SOC_IFC_TOP_PATH.cptra_error_fatal || `CPTRA_TOP_PATH.cptra_scan_mode_Latched) && `KEYVAULT_PATH.cptra_pwrgood) begin
-      for (int entry = 0; entry < KV_NUM_KEYS; entry++) begin
-        for (int dword = 0; dword < KV_NUM_DWORDS; dword++) begin
-          if (`KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[entry][dword].data.value != expected_value) begin
-            $display("SVA ERROR: KV[%0d][%0d] debug flush failed. Expected: %h, Got: %h, SelValue: %0d", entry, dword, expected_value, `KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[entry][dword].data.value, sel_value);
-            return 1'b0;
-          end
+    if ((debug_unlocked_latched || `SOC_IFC_TOP_PATH.cptra_error_fatal || `CPTRA_TOP_PATH.cptra_scan_mode_Latched) && `KEYVAULT_PATH.cptra_pwrgood) begin
+      for (int dword = 0; dword < KV_NUM_DWORDS; dword++) begin
+        if (`KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[entry][dword].data.value != expected_value) begin
+          $display("SVA ERROR: KV[%0d][%0d] debug flush failed. Expected: %h, Got: %h, SelValue: %0d", entry, dword, expected_value, `KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[entry][dword].data.value, sel_value);
+          return 1'b0;
         end
       end
     end
     return 1'b1;
   endfunction
 
-  // Single assertion covering both debug modes
-  KV_debug_comprehensive: assert property (
-    @(posedge `SVA_RDC_CLK)
-    disable iff(!`KEYVAULT_PATH.cptra_pwrgood)
-    ($rose( ((!`CPTRA_TOP_PATH.cptra_security_state_Latched.debug_locked) || `SOC_IFC_TOP_PATH.cptra_error_fatal || `CPTRA_TOP_PATH.cptra_scan_mode_Latched) && 
-           `KEYVAULT_PATH.cptra_pwrgood) |=> check_all_kv_debug_values()))
-  else $display("SVA ERROR: KV debug flush comprehensive check failed");
+  // Per-slot debug flush assertions.
+  // Edge-triggered on entry to debug-locked false, fatal error, or scan mode.
+  generate
+    for (genvar entry = 0; entry < KV_NUM_KEYS; entry++) begin : gen_kv_debug_per_slot
+      KV_debug_slot: assert property (
+        @(posedge `SVA_RDC_CLK)
+        disable iff(!`KEYVAULT_PATH.cptra_pwrgood)
+        ($rose( ((debug_unlocked_latched) || `SOC_IFC_TOP_PATH.cptra_error_fatal || `CPTRA_TOP_PATH.cptra_scan_mode_Latched) &&
+               `KEYVAULT_PATH.cptra_pwrgood) |=> check_kv_slot_debug_value(entry)))
+      else $display("SVA ERROR: KV[%0d] debug flush comprehensive check failed", entry);
+    end
+  endgenerate
 
   generate
     for (genvar dword = 0; dword < KV_NUM_DWORDS; dword++) begin
@@ -594,7 +638,7 @@ module caliptra_top_sva
     for(genvar dword = 0; dword < `CLP_OBF_UDS_DWORDS; dword++) begin
       DOE_UDS_data_check:  assert property (
                                             @(posedge `SVA_RDC_CLK)
-                                            disable iff (`CPTRA_TOP_PATH.scan_mode || !`CPTRA_TOP_PATH.security_state.debug_locked)
+                                            disable iff (`CPTRA_TOP_PATH.scan_mode || debug_unlocked_input)
                                             (`SERVICES_PATH.WriteData == 'hEC && `SERVICES_PATH.mailbox_write) |=> ##[1:$] $rose(`DOE_PATH.lock_uds_flow) |=> (`KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[`DOE_REG_PATH.hwif_out.DOE_CTRL.DEST.value][dword].data.value == `SERVICES_PATH.doe_test_vector.uds_plaintext[dword])
                                 
                                           )
@@ -608,7 +652,7 @@ module caliptra_top_sva
   
       DOE_FE_data_check:   assert property (
                                             @(posedge `SVA_RDC_CLK)
-                                            disable iff (`CPTRA_TOP_PATH.scan_mode || !`CPTRA_TOP_PATH.security_state.debug_locked)
+                                            disable iff (`CPTRA_TOP_PATH.scan_mode || debug_unlocked_input)
                                             (`SERVICES_PATH.WriteData == 'hED && `SERVICES_PATH.mailbox_write) |=> ##[1:$] $rose(`DOE_PATH.lock_fe_flow) |=> (`KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[`DOE_REG_PATH.hwif_out.DOE_CTRL.DEST.value][dword].data.value == `SERVICES_PATH.doe_test_vector.fe_plaintext[dword])
                                           )
                                   else $display("SVA ERROR: DOE FE output %h does not match plaintext %h!", `KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[`DOE_REG_PATH.hwif_out.DOE_CTRL.DEST.value][dword].data.value, `SERVICES_PATH.doe_test_vector.fe_plaintext[dword]);
@@ -622,7 +666,7 @@ module caliptra_top_sva
 
       DOE_HEK_data_check:  assert property (
                                             @(posedge `SVA_RDC_CLK)
-                                            disable iff (`CPTRA_TOP_PATH.scan_mode || !`CPTRA_TOP_PATH.security_state.debug_locked)
+                                            disable iff (`CPTRA_TOP_PATH.scan_mode || debug_unlocked_input)
                                             (`SERVICES_PATH.WriteData == 'hD5 && `SERVICES_PATH.mailbox_write) |=> ##[1:$] $rose(`DOE_PATH.lock_hek_flow) |=> (`KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[`DOE_REG_PATH.hwif_out.DOE_CTRL.DEST.value][dword].data.value == `SERVICES_PATH.doe_test_vector.hek_plaintext[dword])
                                           )
                                   else $display("SVA ERROR: DOE HEK output %h does not match plaintext %h!", `KEYVAULT_PATH.kv_reg1.hwif_out.KEY_ENTRY[`DOE_REG_PATH.hwif_out.DOE_CTRL.DEST.value][dword].data.value, `SERVICES_PATH.doe_test_vector.hek_plaintext[dword]);
@@ -770,7 +814,7 @@ module caliptra_top_sva
   // Consolidated assertions
   MLDSA_keygen_privkey_comprehensive: assert property (
     @(posedge `SVA_RDC_CLK)
-    disable iff (`CPTRA_TOP_PATH.scan_mode || !`CPTRA_TOP_PATH.security_state.debug_locked)
+    disable iff (`CPTRA_TOP_PATH.scan_mode || debug_unlocked_input)
     (((`SERVICES_PATH.mldsa_keygen || `SERVICES_PATH.mldsa_keygen_signing) && `ABR_PATH.abr_status_done) |=> 
      check_mldsa_privkey())
   )
@@ -778,7 +822,7 @@ module caliptra_top_sva
 
   MLDSA_keygen_pubkey_comprehensive: assert property (
     @(posedge `SVA_RDC_CLK)
-    disable iff (`CPTRA_TOP_PATH.scan_mode || !`CPTRA_TOP_PATH.security_state.debug_locked)
+    disable iff (`CPTRA_TOP_PATH.scan_mode || debug_unlocked_input)
     (((`SERVICES_PATH.mldsa_keygen || `SERVICES_PATH.mldsa_keygen_signing) && `ABR_PATH.abr_status_done) |=> 
      check_mldsa_pubkey())
   )
@@ -786,7 +830,7 @@ module caliptra_top_sva
 
   MLDSA_signature_comprehensive: assert property (
     @(posedge `SVA_RDC_CLK)
-    disable iff (`CPTRA_TOP_PATH.scan_mode || !`CPTRA_TOP_PATH.security_state.debug_locked || `SERVICES_PATH.disable_mldsa_sva)
+    disable iff (`CPTRA_TOP_PATH.scan_mode || debug_unlocked_input || `SERVICES_PATH.disable_mldsa_sva)
     (((`SERVICES_PATH.mldsa_signing || `SERVICES_PATH.mldsa_keygen_signing || `SERVICES_PATH.check_pcr_mldsa_signing) && `ABR_PATH.abr_status_done) |=> 
      check_mldsa_signature())
   )
@@ -794,7 +838,7 @@ module caliptra_top_sva
 
   MLDSA_verify_comprehensive: assert property (
     @(posedge `SVA_RDC_CLK iff (`SERVICES_PATH.mldsa_verify || `ABR_PATH.abr_status_done))
-    disable iff (`CPTRA_TOP_PATH.scan_mode || !`CPTRA_TOP_PATH.security_state.debug_locked)
+    disable iff (`CPTRA_TOP_PATH.scan_mode || debug_unlocked_input)
     ((`SERVICES_PATH.mldsa_verify && `ABR_PATH.abr_status_done) |=> 
      check_mldsa_verify_results())
   )
@@ -863,14 +907,18 @@ module caliptra_top_sva
     )
     else $display("SVA ERROR: ABR_TOP_PATH.skencode_wr_data is not zero");
 
-    // skdecode_mem_wr_data: 2-element array of MLDSA_MEM_DATA_WIDTH bits each.
-    for (genvar i = 0; i < 2; i++) begin: skdecode_mem_wr_data_check
-      ZERO_MLDSA_skdecode_mem_wr_data: assert property (
-        @(posedge `SVA_RDC_CLK)
-        ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.skdecode_mem_wr_data[i] == 0))
-      )
-      else $display("SVA ERROR: ABR_TOP_PATH.skdecode_mem_wr_data[%0d] is not zero", i);
-    end
+    // skdecode_mem_wr_data_a/b: split into per-bank signals
+    ZERO_MLDSA_skdecode_mem_wr_data_a: assert property (
+      @(posedge `SVA_RDC_CLK)
+      ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.skdecode_mem_wr_data_a[0] == 0))
+    )
+    else $display("SVA ERROR: ABR_TOP_PATH.skdecode_mem_wr_data_a[0] is not zero");
+
+    ZERO_MLDSA_skdecode_mem_wr_data_b: assert property (
+      @(posedge `SVA_RDC_CLK)
+      ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.skdecode_mem_wr_data_b[0] == 0))
+    )
+    else $display("SVA ERROR: ABR_TOP_PATH.skdecode_mem_wr_data_b[0] is not zero");
 
     // skdecode_rd_data: 2-element array of DATA_WIDTH bits each.
     for (genvar i = 0; i < 2; i++) begin: skdecode_rd_data_check
@@ -885,36 +933,29 @@ module caliptra_top_sva
     for (genvar i = 0; i < 2; i++) begin: abr_mem_rdata0_bank_check
       ZERO_MLDSA_abr_mem_rdata0_bank: assert property (
         @(posedge `SVA_RDC_CLK)
-        ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.abr_mem_rdata0_bank[i] == 0))
+        ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.abr_mem_rdata0_bank[0][i] == 0))
       )
-      else $display("SVA ERROR: ABR_TOP_PATH.abr_mem_rdata0_bank[%0d] is not zero", i);
+      else $display("SVA ERROR: ABR_TOP_PATH.abr_mem_rdata0_bank[0][%0d] is not zero", i);
     end
 
-    // abr_mem_wdata: Array indexed from 1 to 3, each element is MLDSA_MEM_DATA_WIDTH bits.
+    // abr_mem_wdata: Now indexed [ABR_NUM_NTT-1:0][2:1] after SCA. Check NTT[0] instances.
     for (genvar i = 1; i < 3; i++) begin: abr_mem_wdata_check
       ZERO_MLDSA_abr_mem_wdata: assert property (
         @(posedge `SVA_RDC_CLK)
-        ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.abr_mem_wdata[i] == 0))
+        ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.abr_mem_wdata[0][i] == 0))
       )
-      else $display("SVA ERROR: ABR_TOP_PATH.abr_mem_wdata[%0d] is not zero", i);
+      else $display("SVA ERROR: ABR_TOP_PATH.abr_mem_wdata[0][%0d] is not zero", i);
     end
 
-    // abr_mem_wdata: Array indexed from 1 to 3, each element is MLDSA_MEM_DATA_WIDTH bits.
-    for (genvar i = 3; i <= 3; i++) begin: abr_mem_masked_wdata_check
-      ZERO_MLDSA_abr_mem_wdata: assert property (
-        @(posedge `SVA_RDC_CLK)
-        ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.abr_mem_masked_wdata[i] == 0))
-      )
-      else $display("SVA ERROR: ABR_TOP_PATH.abr_mem_wdata[%0d] is not zero", i);
-    end
+    // abr_mem_masked_wdata: inst3 removed in SCA optimization — assertion removed
 
     // abr_mem_wdata0_bank: 2-element array of MLDSA_MEM_DATA_WIDTH bits.
     for (genvar i = 0; i < 2; i++) begin: abr_mem_wdata0_bank_check
       ZERO_MLDSA_abr_mem_wdata0_bank: assert property (
         @(posedge `SVA_RDC_CLK)
-        ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.abr_mem_wdata0_bank[i] == 0))
+        ((`MLDSA_ZEROIZATION || `MLKEM_ZEROIZATION || `ABR_SCAN_DEBUG) |-> ##10 (`ABR_TOP_PATH.abr_mem_wdata0_bank[0][i] == 0))
       )
-      else $display("SVA ERROR: ABR_TOP_PATH.abr_mem_wdata0_bank[%0d] is not zero", i);
+      else $display("SVA ERROR: ABR_TOP_PATH.abr_mem_wdata0_bank[0][%0d] is not zero", i);
     end
   endgenerate
   
@@ -1353,5 +1394,129 @@ module caliptra_top_sva
                                       `HMAC_DRBG_PATH.valid |-> (`HMAC_DRBG_PATH.drbg < `HMAC_DRBG_PATH.HMAC_DRBG_PRIME)
                                       )
                           else $display("SVA ERROR: drbg >= HMAC_DRBG_PRIME when valid is high"); 
+
+  // ===========================================================================
+  // KV SWWE Lock Assertions
+  // Verify that KV write control registers (write_entry, dest_valid) are stable
+  // while the crypto engine is busy. The SWWE uses !busy_o to prevent FW from
+  // redirecting key material mid-transfer.
+  // ===========================================================================
+
+  // What: HMAC KV WR_CTRL write_entry must not change while busy
+  // Why: Prevents partial-key attack by redirecting KV write to a different slot
+  // Note: Guard with $past(busy_o) to skip the first cycle busy_o rises (FW may have just configured it)
+  HmacKvWrEntryStableWhileBusy_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      $past(`HMAC_PATH.busy_o) && `HMAC_PATH.busy_o |->
+      $stable(`HMAC_PATH.kv_write_ctrl_reg.write_entry))
+  else $display("SVA ERROR: HMAC KV write_entry changed while busy_o=1");
+
+  // What: HMAC KV WR_CTRL write_en must not be SW-re-enabled while busy
+  // Why: Prevents re-triggering KV write mid-operation
+  // Note: write_en.hwclr = ~kv_write_ready legitimately clears 1→0; only 0→1 is an attack
+  HmacKvWrEnNoRiseWhileBusy_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      $past(`HMAC_PATH.busy_o) && `HMAC_PATH.busy_o |->
+      !$rose(`HMAC_PATH.kv_write_ctrl_reg.write_en))
+  else $display("SVA ERROR: HMAC KV write_en rose while busy_o=1");
+
+  // What: ECC KV WR_PKEY_CTRL write_entry must not change while busy
+  // Why: Prevents private key slot redirection during ECC operation
+  // Note: Guard with $past(busy_o) to skip first cycle after reset and busy_o rise edge
+  EccKvWrEntryStableWhileBusy_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      $past(`ECC_PATH.busy_o) && `ECC_PATH.busy_o |->
+      $stable(`ECC_PATH.kv_write_ctrl_reg.write_entry))
+  else $display("SVA ERROR: ECC KV write_entry changed while busy_o=1");
+
+  // What: ECC KV WR_PKEY_CTRL write_en must not be SW-re-enabled while busy
+  // Why: Prevents re-triggering KV write mid-ECC operation
+  // Note: write_en.hwclr = ~kv_write_ready legitimately clears 1→0; only 0→1 is an attack
+  EccKvWrEnNoRiseWhileBusy_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      $past(`ECC_PATH.busy_o) && `ECC_PATH.busy_o |->
+      !$rose(`ECC_PATH.kv_write_ctrl_reg.write_en))
+  else $display("SVA ERROR: ECC KV write_en rose while busy_o=1");
+
+  // What: AES KV WR_CTRL write_entry must not change while busy
+  // Why: Prevents AES output key slot redirection during operation
+  // Note: Guard with $past(busy_o) to skip first cycle after reset and busy_o rise edge
+  AesKvWrEntryStableWhileBusy_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      $past(`AES_CLP_PATH.busy_o) && `AES_CLP_PATH.busy_o |->
+      $stable(`AES_CLP_PATH.kv_write_ctrl_reg.write_entry))
+  else $display("SVA ERROR: AES KV write_entry changed while busy_o=1");
+
+  // What: AES KV WR_CTRL write_en must not be SW-re-enabled while busy
+  // Why: Prevents re-triggering KV write mid-AES operation
+  // Note: write_en.hwclr = ~kv_write_ready legitimately clears 1→0; only 0→1 is an attack
+  AesKvWrEnNoRiseWhileBusy_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      $past(`AES_CLP_PATH.busy_o) && `AES_CLP_PATH.busy_o |->
+      !$rose(`AES_CLP_PATH.kv_write_ctrl_reg.write_en))
+  else $display("SVA ERROR: AES KV write_en rose while busy_o=1");
+
+  // What: SHA512 KV WR_CTRL write_entry must not change while not (ready && kv_dest_ready && !gen_hash_ip)
+  // Why: SHA512 uses a combined condition (ready_reg && kv_dest_ready && !gen_hash_ip) for SWWE
+  // Note: Guard with $past to skip first cycle after reset
+  Sha512KvWrEntryStableWhileBusy_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      $past(~`SHA512_PATH.ready_reg || ~`SHA512_PATH.kv_dest_ready || `SHA512_PATH.gen_hash_ip) &&
+      (~`SHA512_PATH.ready_reg || ~`SHA512_PATH.kv_dest_ready || `SHA512_PATH.gen_hash_ip) |->
+      $stable(`SHA512_PATH.kv_write_ctrl_reg.write_entry))
+  else $display("SVA ERROR: SHA512 KV write_entry changed while engine busy");
+
+  // What: SHA512 KV WR_CTRL write_en must not be SW-re-enabled while busy
+  // Note: write_en.hwclr = ~kv_dest_ready legitimately clears 1→0; only 0→1 is an attack
+  Sha512KvWrEnNoRiseWhileBusy_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      $past(~`SHA512_PATH.ready_reg || ~`SHA512_PATH.kv_dest_ready || `SHA512_PATH.gen_hash_ip) &&
+      (~`SHA512_PATH.ready_reg || ~`SHA512_PATH.kv_dest_ready || `SHA512_PATH.gen_hash_ip) |->
+      !$rose(`SHA512_PATH.kv_write_ctrl_reg.write_en))
+  else $display("SVA ERROR: SHA512 KV write_en rose while engine busy");
+
+  // ===========================================================================
+  // KV Read Client Error Code Priority Assertion
+  // Verify that kv_read_client captures read_allow failures immediately,
+  // even when the error_code already holds a value from a previous beat.
+  // ===========================================================================
+
+  // What: When validated_read_en fires with read_allow=0, error_code must be KV_READ_FAIL next cycle
+  // Why: Ensures the priority fix in kv_read_client.sv catches access violations immediately
+  // Timing: 1 cycle (error_code is registered)
+  // NOTE: Check HMAC key read client (representative of all kv_read_client instances)
+  // NOTE: Use literal 8'h01 instead of kv_defines_pkg::KV_READ_FAIL to avoid RTL/TB enum scope mismatch
+  HmacKvReadAllowErrorCapture_A: assert property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      (`HMAC_PATH.hmac_key_kv_read.kv_read_rules.read_en_o &&
+       ~`HMAC_PATH.hmac_key_kv_read.kv_read_rules.read_allow) |=>
+      (`HMAC_PATH.hmac_key_kv_read.error_code == 8'h01))
+  else $display("SVA ERROR: HMAC KV read_allow=0 did not produce KV_READ_FAIL on next cycle");
+
+  // ===========================================================================
+  // KV SWWE Lock Cover Properties
+  // Verify that the SWWE lock scenarios are exercised in simulation.
+  // ===========================================================================
+
+  // Cover: HMAC KV WR_CTRL write attempted while busy
+  HmacKvWrCtrlWriteWhileBusy_C: cover property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      `HMAC_PATH.busy_o && `HMAC_REG_PATH.decoded_reg_strb.HMAC512_KV_WR_CTRL);
+
+  // Cover: ECC KV WR_PKEY_CTRL write attempted while busy
+  EccKvWrCtrlWriteWhileBusy_C: cover property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      `ECC_PATH.busy_o && `ECC_REG_PATH.decoded_reg_strb.ecc_kv_wr_pkey_ctrl);
+
+  // Cover: AES KV WR_CTRL write attempted while busy
+  AesKvWrCtrlWriteWhileBusy_C: cover property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      `AES_CLP_PATH.busy_o && `AES_CLP_PATH.aes_clp_reg_inst.decoded_reg_strb.AES_KV_WR_CTRL);
+
+  // Cover: HMAC KV read_allow failure captured
+  HmacKvReadAllowFailure_C: cover property (
+      @(posedge `SVA_RDC_CLK) disable iff (~`SVA_RST)
+      `HMAC_PATH.hmac_key_kv_read.kv_read_rules.read_en_o &&
+      ~`HMAC_PATH.hmac_key_kv_read.kv_read_rules.read_allow);
 
 endmodule

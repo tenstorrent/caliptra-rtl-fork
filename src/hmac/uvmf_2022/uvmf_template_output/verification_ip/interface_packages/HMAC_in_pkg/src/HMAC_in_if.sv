@@ -35,7 +35,7 @@ import uvmf_base_pkg_hdl::*;
 import HMAC_in_pkg_hdl::*;
 
 interface  HMAC_in_if #(
-  int AHB_DATA_WIDTH = 32,
+  int AHB_DATA_WIDTH = 64,
   int AHB_ADDR_WIDTH = 32,
   bit BYPASS_HSEL = 0
   )
@@ -53,7 +53,7 @@ interface  HMAC_in_if #(
   inout tri [1:0] htrans,
   inout tri [2:0] hsize,
   inout tri  transaction_flag_in_monitor,
-  inout tri [1:0] op,
+  inout tri [2:0] op,
   inout tri [15:0][31:0] csr_key,
   inout tri [3:0] block_length,
   inout tri [15:0] bit_length

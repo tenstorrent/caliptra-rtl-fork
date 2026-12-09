@@ -38,6 +38,7 @@ module caliptra_top_tb_services
     import soc_ifc_pkg::*;
     import kv_defines_pkg::*;
     import caliptra_top_tb_pkg::*;
+    import caliptra_prim_mubi_pkg::*;
 #(
     parameter UVM_TB = 0
 ) (
@@ -185,7 +186,7 @@ module caliptra_top_tb_services
     logic                       inject_kv23_small_rand_key;
     logic                       inject_kv23_rand_length_key;
     logic                       inject_random_data;
-    logic                       release_kv_inject_flags;
+    logic [1:0]                 release_kv_inject_flags;
     logic                       check_pcr_ecc_signing;
     logic                       check_pcr_mldsa_signing;
     logic                       inject_single_msg_for_ecc_mldsa;
@@ -348,6 +349,7 @@ module caliptra_top_tb_services
     //         8'h92        - Check PCR ECC signing with randomized vector
     //         8'h93        - Issue PCR MLDSA signing with randomized vector
     //         8'h94        - Check PCR MLDSA signing with randomized vector
+    //         8'h95        - Glitch inject sparse encoded FSM
     //         8'h97        - Inject invalid dh_key into ECC
     //         8'h98        - Inject invalid zero sign_r into ECC
     //         8'h99        - Inject zeroize into HMAC
@@ -358,14 +360,16 @@ module caliptra_top_tb_services
     //         8'h9e        - Inject invalid pubkey_y into ECC
     //         8'h9f        - Inject AES key into KV
     //         8'ha0        - Inject HMAC384_KEY to kv_key register
-    //         8'ha1: 8'ha7 - Unused
-    //         8'ha8        - Inject zero as HMAC_KEY to kv_key register
+    //         8'ha1        - Inject zero as MLDSA_SEED/MLKEM_MSG to kv_key register (8 dwords)
+    //         8'ha2: 8'ha7 - Unused
+    //         8'ha8        - Inject zero as HMAC_KEY/MLKEM_SEED to kv_key register (16 dwords)
     //         8'ha9        - Inject HMAC512_KEY to kv_key register
     //         8'haa        - Inject HMAC512_BLOCK to kv_key16 register
     //         8'hab        - Inject MLDSA SEED to kv_key22/23 register
     //         8'hac        - Inject ECC seed to kv_key22/23 register
     //         8'had        - Inject ECC_PRIVKEY to kv_key register
-    //         8'hae: 8'haf - Unused
+    //         8'hae        - Inject fixed MLKEM SEED (mlkem_seed_tb) to keyvault
+    //         8'haf        - Inject fixed MLKEM MSG (mlkem_msg_tb) to keyvault
     //         8'hb0        - Inject HMAC512_BLOCK to kv_key register
     //         8'hb1        - Inject MLKEM SEED to keyvault
     //         8'hb2        - Inject MLKEM MSG to keyvault
@@ -377,7 +381,11 @@ module caliptra_top_tb_services
     //         8'hb8        - AXI Error Injection Disabled
     //         8'hb9        - Enable scan mode and run DOE back to back
     //         8'hba        - Enable scan mode with KV write
-    //         8'hbb:bf     - Unused
+    //         8'hbb        - Enable KV boot phase transition enforcement
+    //         8'hbc        - Force MuBi4 glitch on boot_flow_fmc (invalid encoding, auto-release after 5 clocks)
+    //         8'hbd        - Unused
+    //         8'hbe        - Force shadow storage bit-flip on ICCM fmc_start shadow register (auto-release after 5 clocks)
+    //         8'hbf        - Unused
     //         8'hc0:       - Inject MLDSA_SEED to kv_key register
     //         8'hc1: 8'hc7 - Unused
     //         8'hc8        - Inject key 0x0 into slot 16 for AES
@@ -528,7 +536,7 @@ module caliptra_top_tb_services
 
     initial ras_test_ctrl.error_injection_seen = 1'b0;
     always @(negedge clk) begin
-        if (mailbox_write && WriteData[7:0] == 8'hfd) begin
+        if (mailbox_write && WriteData[7:0] inside {8'hfd, 8'h95}) begin
             ras_test_ctrl.error_injection_seen <= 1'b1;
         end
     end
@@ -536,7 +544,7 @@ module caliptra_top_tb_services
     // New values will be loaded to reflect the result of the RAS test.
     initial ras_test_ctrl.reset_generic_input_wires = 1'b0;
     always@(negedge clk) begin
-        ras_test_ctrl.reset_generic_input_wires <= mailbox_write && (WriteData[7:0] inside {8'he0, 8'he1, 8'he2, 8'he3, 8'hfd, 8'hfe});
+        ras_test_ctrl.reset_generic_input_wires <= mailbox_write && (WriteData[7:0] inside {8'he0, 8'he1, 8'he2, 8'he3, 8'hfd, 8'hfe, 8'h95});
     end
 
     // AXI Complex Control
@@ -583,6 +591,11 @@ module caliptra_top_tb_services
     logic [0:15][31:0]   hmac512_block_tb = 512'h_e7f1293c6f23a53289143df1399e784cb71180e3830c3869fd725fe78f0b6480559d6344edc1aaf64b7d0701e78672d2_55555555555555555555555555555555;
     logic [0:15][31:0]   mldsa_seed_tb    = 512'h_2d5cf89c46768a850768f0d4a243fe283fcee4d537071d12675fd1279340000a_55555555555555555555555555555555_00000000000000000000000000000000; //fixme padded with junk
     logic [0:15][31:0]   aes256_key_tb    = 512'hbc623095823dafe190998314fedbac4258395063234564532123adfcefda2344_0000000000000000000000000000000000000000000000000000000000000000;
+    // seed_z = 99E3246884181F8E1DD44E0C7629093330221FD67D9B7D6E1510B2DBAD8762F7
+    // seed_d = 49AC8B99BB1E6A8EA818261F8BE68BDEAA52897E7EC6C40B530BC760AB77DCE3
+    logic [0:15][31:0]   mlkem_seed_tb    = 512'h_E3DC77AB60C70B530BC4C67E7E8952AADE8BE68B1F2618A88E6A1EBB998BAC49_F76287ADDBB210156E7D9B7DD61F2230330929760C4ED41D8E1F18846824E399;
+    // msg = 59C5154C04AE43AAFF32700F081700389D54BEC4C37C088B1C53F66212B12C72
+    logic [0:15][31:0]   mlkem_msg_tb     = 512'h_722CB11262F6531C8B087CC3C4BE549D380017080F7032FFAA43AE044C15C559_0000000000000000000000000000000000000000000000000000000000000000;
     logic [0:15][31:0]   ecc_privkey_random;
     logic [0:15][31:0]   mldsa_seed_random;
     logic [15:0][31:0]   mlkem_seed_random;
@@ -594,11 +607,22 @@ module caliptra_top_tb_services
 
     always_comb ecc_privkey_random = {ecc_test_vector.privkey, 128'h_00000000000000000000000000000000};
     always_comb mldsa_seed_random = change_endian({256'h0, mldsa_test_vector.seed});
-    always_comb mlkem_seed_random = {mlkem_test_vector.seed_z,mlkem_test_vector.seed_d};
-    always_comb mlkem_msg_random = {256'h0,mlkem_test_vector.msg};
+    always_comb begin //dwords swizzled
+        for (int i = 0; i < 8; i++) begin
+            mlkem_seed_random[i] = mlkem_test_vector.seed_d[7 - i];
+        end
+        for (int i = 0; i < 8; i++) begin
+            mlkem_seed_random[8 + i] = mlkem_test_vector.seed_z[7 - i];
+        end
+        for (int i = 0; i < 8; i++) begin
+            mlkem_msg_random[i] = mlkem_test_vector.msg[7 - i];
+            mlkem_msg_random[8 + i] = 32'h0;
+        end
+    end
 
     genvar dword_i, slot_id;
     generate
+    if (!UVM_TB) begin : inject_kv_function
         for (slot_id=0; slot_id < 24; slot_id++) begin : inject_slot_loop
             for (dword_i=0; dword_i < 16; dword_i++) begin : inject_dword_loop
                 always @(negedge clk) begin
@@ -679,11 +703,24 @@ module caliptra_top_tb_services
                         inject_hmac_key <= 1'b1;
                         release_kv_inject_flags <= '0;
                         force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.we = 1'b1;
-                        force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.next = 8'b1;
+                        force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.next = 8'b0100_0001; // HMAC + MLKEM_SEED (both 16 dwords)
                         force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.we = 1'b1;
                         force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.next = 'd15;
                         force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.we = 1'b1;
                         force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.next = '0;
+                    end
+                    //inject zero MLDSA seed / MLKEM msg to kv key reg (both 8 dwords)
+                    else if(((WriteData[7:0]) == 8'ha1) && mailbox_write) begin
+                        inject_mldsa_seed <= 1'b1;
+                        release_kv_inject_flags <= '0;
+                        if (slot_id == KV_ENTRY_FOR_MLDSA_SIGNING) begin
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.next = 8'b1000_0100; // MLDSA_SEED + MLKEM_MSG (both 8 dwords)
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.next = 'd7;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.next = '0;
+                        end
                     end
                     //inject valid hmac_key dest and hmac384_key value to key reg
                     else if((WriteData[7:0] == 8'ha0) && mailbox_write) begin
@@ -903,6 +940,32 @@ module caliptra_top_tb_services
                             force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.next = mlkem_msg_random[dword_i][31 : 0];
                         end
                     end
+                    //inject fixed mlkem seed (mlkem_seed_tb) to kv key reg
+                    else if((WriteData[7:0] == 8'hae) && mailbox_write) begin
+                        inject_mlkem_kv <= 1'b1;
+                        release_kv_inject_flags <= '0;
+                        if ((WriteData[12:8] == slot_id)) begin
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.next = 8'b0100_0000;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.next = 'd15;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.next = mlkem_seed_tb[dword_i][31 : 0];
+                        end
+                    end
+                    //inject fixed mlkem msg (mlkem_msg_tb) to kv key reg
+                    else if((WriteData[7:0] == 8'haf) && mailbox_write) begin
+                        inject_mlkem_kv <= 1'b1;
+                        release_kv_inject_flags <= '0;
+                        if ((WriteData[12:8] == slot_id)) begin
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.next = 8'b1000_0000;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.next = 'd7;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.we = 1'b1;
+                            force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.next = mlkem_msg_tb[dword_i][31 : 0];
+                        end
+                    end
                     else if((WriteData[7:0] == 8'h9f) && mailbox_write) begin
                         inject_aes_seed <= 1'b1;
                         release_kv_inject_flags <= '0;
@@ -943,27 +1006,29 @@ module caliptra_top_tb_services
                         inject_kv16_zero_key <= '0;
                         inject_kv23_small_rand_key <= '0;
                         inject_kv23_rand_length_key <= '0;
-                        if (release_kv_inject_flags) begin
-                        release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.we;
-                        release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.next;
-                        release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.we;
-                        release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.next;
-                        release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.we;
-                        release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.next;
-                    end
-                        else begin
+                        if (release_kv_inject_flags == 2'b01) begin
+                            release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.we;
+                            release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.next;
+                            release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.we;
+                            release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.next;
+                            release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.we;
+                            release `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.next;
+                            release_kv_inject_flags <= 2'b10;
+                        end
+                        else if (release_kv_inject_flags == 2'b00) begin
                             force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.we = 1'b0;
                             force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].dest_valid.next = '0;
                             force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.we = 1'b0;
                             force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_CTRL[slot_id].last_dword.next = '0;
                             force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.we = 1'b0;
                             force `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_in.KEY_ENTRY[slot_id][dword_i].data.next = '0;
+                            release_kv_inject_flags <= 2'b01;
                         end
-                        release_kv_inject_flags <= '1;
                     end
                 end
             end // inject_dword_loop
         end // inject_slot_loop
+    end // inject_kv_function
     endgenerate
 
     //Keyvault check for MLKEM
@@ -978,7 +1043,7 @@ module caliptra_top_tb_services
             assign kv_entry_data[g_dword] = `CPTRA_TOP_PATH.key_vault1.kv_reg_hwif_out.KEY_ENTRY[kv_entry_id][g_dword].data.value;
             for (g_byte = 0; g_byte < 4; g_byte++) begin
             //KeyVault is stored big endian, so we need to reverse the order of bytes in the test vector
-            `CALIPTRA_ASSERT(KV_MLKEM_CHECK0, kv_entry_data[g_dword][g_byte*8 +: 8] == mlkem_test_vector.sharedkey[g_dword][31-(g_byte*8) -: 8], clk, mlkem_kv_check_dis);
+            `CALIPTRA_ASSERT(KV_MLKEM_CHECK0, kv_entry_data[g_dword][g_byte*8 +: 8] == mlkem_test_vector.sharedkey[8-1-g_dword][(g_byte*8) +: 8], clk, mlkem_kv_check_dis);
             end
         end
     endgenerate
@@ -1088,13 +1153,13 @@ module caliptra_top_tb_services
     //TIE-OFF device lifecycle
     logic assert_ss_tran;
 `ifdef CALIPTRA_DEBUG_UNLOCKED
-    initial security_state = '{device_lifecycle: DEVICE_PRODUCTION, debug_locked: 1'b0}; // DebugUnlocked & Production
+    initial security_state = '{device_lifecycle: DEVICE_PRODUCTION, debug_locked: MuBi4False}; // DebugUnlocked & Production
 `else
     initial begin
         if ($test$plusargs("CALIPTRA_DEBUG_UNLOCKED"))
-            security_state = '{device_lifecycle: DEVICE_PRODUCTION, debug_locked: 1'b0}; // DebugUnlocked & Production
+            security_state = '{device_lifecycle: DEVICE_PRODUCTION, debug_locked: MuBi4False}; // DebugUnlocked & Production
         else
-            security_state = '{device_lifecycle: DEVICE_PRODUCTION, debug_locked: 1'b1}; // DebugLocked & Production
+            security_state = '{device_lifecycle: DEVICE_PRODUCTION, debug_locked: MuBi4True}; // DebugLocked & Production
 
         unlock_security_state = 1'b0; // Default to not unlocking security state
     end
@@ -1102,18 +1167,18 @@ module caliptra_top_tb_services
     always @(negedge clk) begin
         //lock debug mode
         if ((WriteData[7:0] == 8'hf9) && mailbox_write) begin
-            security_state.debug_locked <= 1'b1;
+            security_state.debug_locked <= MuBi4True;
             if (UVM_TB) $warning("WARNING! Detected FW write to manually set security_state.debug_locked, but Firmware can't do this in UVM. Use a sequence in the soc_ifc_ctrl_agent to modify this field.");
         end
         //unlock debug mode
         else if ((WriteData[7:0] == 8'hfa) && mailbox_write) begin
             cycleCnt_ff <= cycleCnt;
             assert_ss_tran <= 'b1;
-            //security_state.debug_locked <= 1'b0;
+            //security_state.debug_locked <= MuBi4False;
             if (UVM_TB) $warning("WARNING! Detected FW write to manually clear security_state.debug_locked, but Firmware can't do this in UVM. Use a sequence in the soc_ifc_ctrl_agent to modify this field.");
         end
         else if(assert_ss_tran && (cycleCnt == cycleCnt_ff + 'd100)) begin
-            security_state.debug_locked <= 1'b0;
+            security_state.debug_locked <= MuBi4False;
             assert_ss_tran <= 'b0;
         end
 
@@ -1766,6 +1831,49 @@ endgenerate //IV_NO
         end
     end
 
+    // Enable boot flow monitoring (TB command 0xbb)
+    // Forces the disable signal to 0, which enables monitoring.
+    // By default the boot flow monitoring is disabled in simulation so legacy tests work
+    always @(posedge clk) begin
+        if ((WriteData[7:0] == 8'hbb) && mailbox_write) begin
+            force `CPTRA_TOP_PATH.sim_boot_flow_monitor_dis = 1'b0;
+            $display("TB: Boot flow monitor enabled");
+        end
+    end
+
+    // MuBi4 glitch injection on boot_flow_fmc (auto-release after 5 clocks)
+    logic [63:0] mubi4_glitch_cycle;
+    initial mubi4_glitch_cycle = '0;
+    always @(posedge clk) begin
+        if ((WriteData[7:0] == 8'hbc) && mailbox_write) begin
+            force `CPTRA_TOP_PATH.boot_flow_fmc = 4'hA;
+            mubi4_glitch_cycle <= cycleCnt;
+            $display("TB: Forced boot_flow_fmc to invalid MuBi4 (4'hA)");
+        end
+        else if (mubi4_glitch_cycle != '0 && cycleCnt == mubi4_glitch_cycle + 'd5) begin
+            release `CPTRA_TOP_PATH.boot_flow_fmc;
+            mubi4_glitch_cycle <= '0;
+            $display("TB: Released boot_flow_fmc force (auto)");
+        end
+    end
+
+    // Shadow storage bit-flip injection on ICCM fmc_start (auto-release after 5 clocks)
+    logic [63:0] shadow_flip_cycle;
+    initial shadow_flip_cycle = '0;
+    always @(posedge clk) begin
+        if ((WriteData[7:0] == 8'hbe) && mailbox_write) begin
+            force `CPTRA_TOP_PATH.soc_ifc_top1.u_shadow_fmc_start.shadow_reg.q[0] =
+                  `CPTRA_TOP_PATH.soc_ifc_top1.u_shadow_fmc_start.committed_reg.q[0];
+            shadow_flip_cycle <= cycleCnt;
+            $display("TB: Forced shadow storage bit-flip on fmc_start");
+        end
+        else if (shadow_flip_cycle != '0 && cycleCnt == shadow_flip_cycle + 'd5) begin
+            release `CPTRA_TOP_PATH.soc_ifc_top1.u_shadow_fmc_start.shadow_reg.q[0];
+            shadow_flip_cycle <= '0;
+            $display("TB: Released shadow storage force (auto)");
+        end
+    end
+
     logic inject_mlkem_zeroize_kv_read;
     logic inject_zeroize_to_mlkem;
     always@(posedge clk or negedge cptra_rst_b) begin
@@ -1850,6 +1958,46 @@ endgenerate //IV_NO
         end
     endgenerate
 
+//========================================================================
+// FSM Glitch Injection Handlers
+// FW writes command byte 0x95 to STDOUT to trigger FSM glitch inject.
+// Upper byte encodes which FSM to glitch
+// Each handler forces the sparse FSM state register to an invalid encoding
+// for 1 clock cycle, then releases. The FSM should enter its ERROR state.
+//========================================================================
+`ifndef VERILATOR
+    logic release_glitch = 0;
+    always @(negedge clk) begin
+        // DOE FSM glitch
+        if ((WriteData[7:0] == 8'h95) && (WriteData[15:8] == 8'h00) && mailbox_write) begin
+            force `CPTRA_TOP_PATH.doe.doe_inst.doe_fsm1.u_doe_state_regs_glitch_inject = 1'b1;
+            release_glitch <= 1'b1;
+        end
+        // Boot FSM glitch
+        else if ((WriteData[7:0] == 8'h95) && (WriteData[15:8] == 8'h01) && mailbox_write) begin
+            force `CPTRA_TOP_PATH.soc_ifc_top1.i_soc_ifc_boot_fsm.u_boot_state_regs_glitch_inject = 1'b1;
+            release_glitch <= 1'b1;
+        end
+        // Mailbox FSM glitch
+        else if ((WriteData[7:0] == 8'h95) && (WriteData[15:8] == 8'h02) && mailbox_write) begin
+            force `CPTRA_TOP_PATH.soc_ifc_top1.i_mbox.u_mbox_state_regs_glitch_inject = 1'b1;
+            release_glitch <= 1'b1;
+        end
+        // SHA512 acc FSM glitch
+        else if ((WriteData[7:0] == 8'h95) && (WriteData[15:8] == 8'h03) && mailbox_write) begin
+            force `CPTRA_TOP_PATH.soc_ifc_top1.i_sha512_acc_top.u_sha_state_regs_glitch_inject = 1'b1;
+            release_glitch <= 1'b1;
+        end
+        else if (release_glitch) begin
+            release_glitch <= 0;
+            release `CPTRA_TOP_PATH.doe.doe_inst.doe_fsm1.u_doe_state_regs_glitch_inject;
+            release `CPTRA_TOP_PATH.soc_ifc_top1.i_soc_ifc_boot_fsm.u_boot_state_regs_glitch_inject;
+            release `CPTRA_TOP_PATH.soc_ifc_top1.i_mbox.u_mbox_state_regs_glitch_inject;
+            release `CPTRA_TOP_PATH.soc_ifc_top1.i_sha512_acc_top.u_sha_state_regs_glitch_inject;
+        end
+    end
+`endif
+    
     task sha256_wntz_testvector_generator();
         string file_name;
         int fd_r;
@@ -2718,7 +2866,7 @@ endgenerate //IV_NO
    // SRAM instances
    //=========================================================================-
   // SRAM module
-abr_mem_top abr_mem_top_inst (
+abr_mem_top #(.MASKING_EN(1)) abr_mem_top_inst (
     .clk_i(clk),
     .abr_memory_export
 );
@@ -3314,6 +3462,5 @@ doe_cov_bind i_doe_cov_bind();
 /* verilator lint_off CASEINCOMPLETE */
 `include "dasm.svi"
 /* verilator lint_on CASEINCOMPLETE */
-
 
 endmodule

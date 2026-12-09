@@ -315,11 +315,11 @@ void main() {
             uint8_t mode = xorshift32() % 2;
             if (mode == 0){
                 VPRINTF(LOW,"Trig hmac384 flow\n");
-                hmac384_flow(hmac_key, hmac_block, hmac_lfsr_seed, hmac384_tag, TRUE);
+                hmac384_flow(hmac_key, hmac_block, hmac_lfsr_seed, hmac384_tag, TRUE, TRUE);
             }
             else{
                 VPRINTF(LOW,"Trig hmac512 flow\n");
-                hmac512_flow(hmac_key, hmac_block, hmac_lfsr_seed, hmac512_tag, TRUE);
+                hmac512_flow(hmac_key, hmac_block, hmac_lfsr_seed, hmac512_tag, TRUE, TRUE);
             }
 
             if (hmac512_tag.kv_intf == TRUE){
@@ -340,6 +340,10 @@ void main() {
                         while(1);
                     }
                 }
+                //Always clear the KV write control.
+                //If there was an error expected, KV WR stays asserted because the engine never starts
+                //Clear the KV write control so that the next test doesn't fail if it's all FW writes
+                lsu_write_32(CLP_HMAC_REG_HMAC512_KV_WR_CTRL, 0);
             }
 
             hmac_zeroize();
