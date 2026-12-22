@@ -14,12 +14,18 @@ package soc_ifc_reg_uvm;
         soc_ifc_reg__CPTRA_HW_ERROR_FATAL_bit_cg dccm_ecc_unc_bit_cg[1];
         soc_ifc_reg__CPTRA_HW_ERROR_FATAL_bit_cg nmi_pin_bit_cg[1];
         soc_ifc_reg__CPTRA_HW_ERROR_FATAL_bit_cg crypto_err_bit_cg[1];
-        soc_ifc_reg__CPTRA_HW_ERROR_FATAL_bit_cg rsvd_bit_cg[28];
+        soc_ifc_reg__CPTRA_HW_ERROR_FATAL_bit_cg kv_error_bit_cg[1];
+        soc_ifc_reg__CPTRA_HW_ERROR_FATAL_bit_cg shadow_storage_err_bit_cg[1];
+        soc_ifc_reg__CPTRA_HW_ERROR_FATAL_bit_cg fsm_error_bit_cg[1];
+        soc_ifc_reg__CPTRA_HW_ERROR_FATAL_bit_cg rsvd_bit_cg[25];
         soc_ifc_reg__CPTRA_HW_ERROR_FATAL_fld_cg fld_cg;
         rand uvm_reg_field iccm_ecc_unc;
         rand uvm_reg_field dccm_ecc_unc;
         rand uvm_reg_field nmi_pin;
         rand uvm_reg_field crypto_err;
+        rand uvm_reg_field kv_error;
+        rand uvm_reg_field shadow_storage_err;
+        rand uvm_reg_field fsm_error;
         rand uvm_reg_field rsvd;
 
         function new(string name = "soc_ifc_reg__CPTRA_HW_ERROR_FATAL");
@@ -40,13 +46,22 @@ package soc_ifc_reg_uvm;
             this.nmi_pin.configure(this, 1, 2, "W1C", 1, 'h0, 1, 1, 0);
             this.crypto_err = new("crypto_err");
             this.crypto_err.configure(this, 1, 3, "W1C", 1, 'h0, 1, 1, 0);
+            this.kv_error = new("kv_error");
+            this.kv_error.configure(this, 1, 4, "W1C", 1, 'h0, 1, 1, 0);
+            this.shadow_storage_err = new("shadow_storage_err");
+            this.shadow_storage_err.configure(this, 1, 5, "W1C", 1, 'h0, 1, 1, 0);
+            this.fsm_error = new("fsm_error");
+            this.fsm_error.configure(this, 1, 6, "W1C", 1, 'h0, 1, 1, 0);
             this.rsvd = new("rsvd");
-            this.rsvd.configure(this, 28, 4, "RO", 1, 'h0, 1, 1, 0);
+            this.rsvd.configure(this, 25, 7, "RO", 1, 'h0, 1, 1, 0);
             if (has_coverage(UVM_CVR_REG_BITS)) begin
                 foreach(iccm_ecc_unc_bit_cg[bt]) iccm_ecc_unc_bit_cg[bt] = new();
                 foreach(dccm_ecc_unc_bit_cg[bt]) dccm_ecc_unc_bit_cg[bt] = new();
                 foreach(nmi_pin_bit_cg[bt]) nmi_pin_bit_cg[bt] = new();
                 foreach(crypto_err_bit_cg[bt]) crypto_err_bit_cg[bt] = new();
+                foreach(kv_error_bit_cg[bt]) kv_error_bit_cg[bt] = new();
+                foreach(shadow_storage_err_bit_cg[bt]) shadow_storage_err_bit_cg[bt] = new();
+                foreach(fsm_error_bit_cg[bt]) fsm_error_bit_cg[bt] = new();
                 foreach(rsvd_bit_cg[bt]) rsvd_bit_cg[bt] = new();
             end
             if (has_coverage(UVM_CVR_FIELD_VALS))
@@ -63,11 +78,13 @@ package soc_ifc_reg_uvm;
         soc_ifc_reg__CPTRA_HW_ERROR_NON_FATAL_bit_cg mbox_prot_no_lock_bit_cg[1];
         soc_ifc_reg__CPTRA_HW_ERROR_NON_FATAL_bit_cg mbox_prot_ooo_bit_cg[1];
         soc_ifc_reg__CPTRA_HW_ERROR_NON_FATAL_bit_cg mbox_ecc_unc_bit_cg[1];
-        soc_ifc_reg__CPTRA_HW_ERROR_NON_FATAL_bit_cg rsvd_bit_cg[29];
+        soc_ifc_reg__CPTRA_HW_ERROR_NON_FATAL_bit_cg shadow_update_err_bit_cg[1];
+        soc_ifc_reg__CPTRA_HW_ERROR_NON_FATAL_bit_cg rsvd_bit_cg[28];
         soc_ifc_reg__CPTRA_HW_ERROR_NON_FATAL_fld_cg fld_cg;
         rand uvm_reg_field mbox_prot_no_lock;
         rand uvm_reg_field mbox_prot_ooo;
         rand uvm_reg_field mbox_ecc_unc;
+        rand uvm_reg_field shadow_update_err;
         rand uvm_reg_field rsvd;
 
         function new(string name = "soc_ifc_reg__CPTRA_HW_ERROR_NON_FATAL");
@@ -86,12 +103,15 @@ package soc_ifc_reg_uvm;
             this.mbox_prot_ooo.configure(this, 1, 1, "W1C", 1, 'h0, 1, 1, 0);
             this.mbox_ecc_unc = new("mbox_ecc_unc");
             this.mbox_ecc_unc.configure(this, 1, 2, "W1C", 1, 'h0, 1, 1, 0);
+            this.shadow_update_err = new("shadow_update_err");
+            this.shadow_update_err.configure(this, 1, 3, "W1C", 1, 'h0, 1, 1, 0);
             this.rsvd = new("rsvd");
-            this.rsvd.configure(this, 29, 3, "RO", 1, 'h0, 1, 1, 0);
+            this.rsvd.configure(this, 28, 4, "RO", 1, 'h0, 1, 1, 0);
             if (has_coverage(UVM_CVR_REG_BITS)) begin
                 foreach(mbox_prot_no_lock_bit_cg[bt]) mbox_prot_no_lock_bit_cg[bt] = new();
                 foreach(mbox_prot_ooo_bit_cg[bt]) mbox_prot_ooo_bit_cg[bt] = new();
                 foreach(mbox_ecc_unc_bit_cg[bt]) mbox_ecc_unc_bit_cg[bt] = new();
+                foreach(shadow_update_err_bit_cg[bt]) shadow_update_err_bit_cg[bt] = new();
                 foreach(rsvd_bit_cg[bt]) rsvd_bit_cg[bt] = new();
             end
             if (has_coverage(UVM_CVR_FIELD_VALS))
@@ -921,6 +941,7 @@ package soc_ifc_reg_uvm;
         soc_ifc_reg__CPTRA_HW_CONFIG_bit_cg LMS_acc_en_bit_cg[1];
         soc_ifc_reg__CPTRA_HW_CONFIG_bit_cg SUBSYSTEM_MODE_en_bit_cg[1];
         soc_ifc_reg__CPTRA_HW_CONFIG_bit_cg OCP_LOCK_MODE_en_bit_cg[1];
+        soc_ifc_reg__CPTRA_HW_CONFIG_bit_cg dual_iTRNG_en_bit_cg[1];
         soc_ifc_reg__CPTRA_HW_CONFIG_fld_cg fld_cg;
         rand uvm_reg_field iTRNG_en;
         rand uvm_reg_field Fuse_Granularity;
@@ -928,6 +949,7 @@ package soc_ifc_reg_uvm;
         rand uvm_reg_field LMS_acc_en;
         rand uvm_reg_field SUBSYSTEM_MODE_en;
         rand uvm_reg_field OCP_LOCK_MODE_en;
+        rand uvm_reg_field dual_iTRNG_en;
 
         function new(string name = "soc_ifc_reg__CPTRA_HW_CONFIG");
             super.new(name, 32, build_coverage(UVM_CVR_ALL));
@@ -951,6 +973,8 @@ package soc_ifc_reg_uvm;
             this.SUBSYSTEM_MODE_en.configure(this, 1, 5, "RO", 1, 'h0, 0, 1, 0);
             this.OCP_LOCK_MODE_en = new("OCP_LOCK_MODE_en");
             this.OCP_LOCK_MODE_en.configure(this, 1, 6, "RO", 1, 'h0, 0, 1, 0);
+            this.dual_iTRNG_en = new("dual_iTRNG_en");
+            this.dual_iTRNG_en.configure(this, 1, 7, "RO", 1, 'h0, 1, 1, 0);
             if (has_coverage(UVM_CVR_REG_BITS)) begin
                 foreach(iTRNG_en_bit_cg[bt]) iTRNG_en_bit_cg[bt] = new();
                 foreach(Fuse_Granularity_bit_cg[bt]) Fuse_Granularity_bit_cg[bt] = new();
@@ -958,6 +982,7 @@ package soc_ifc_reg_uvm;
                 foreach(LMS_acc_en_bit_cg[bt]) LMS_acc_en_bit_cg[bt] = new();
                 foreach(SUBSYSTEM_MODE_en_bit_cg[bt]) SUBSYSTEM_MODE_en_bit_cg[bt] = new();
                 foreach(OCP_LOCK_MODE_en_bit_cg[bt]) OCP_LOCK_MODE_en_bit_cg[bt] = new();
+                foreach(dual_iTRNG_en_bit_cg[bt]) dual_iTRNG_en_bit_cg[bt] = new();
             end
             if (has_coverage(UVM_CVR_FIELD_VALS))
                 fld_cg = new();
@@ -1269,76 +1294,6 @@ package soc_ifc_reg_uvm;
         endfunction : build
     endclass : soc_ifc_reg__CPTRA_WDT_CFG
 
-    // Reg - soc_ifc_reg::CPTRA_iTRNG_ENTROPY_CONFIG_0
-    class soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0 extends uvm_reg;
-        protected uvm_reg_data_t m_current;
-        protected uvm_reg_data_t m_data;
-        protected bit            m_is_read;
-
-        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0_bit_cg low_threshold_bit_cg[16];
-        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0_bit_cg high_threshold_bit_cg[16];
-        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0_fld_cg fld_cg;
-        rand uvm_reg_field low_threshold;
-        rand uvm_reg_field high_threshold;
-
-        function new(string name = "soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0");
-            super.new(name, 32, build_coverage(UVM_CVR_ALL));
-        endfunction : new
-        extern virtual function void sample_values();
-        extern protected virtual function void sample(uvm_reg_data_t  data,
-                                                      uvm_reg_data_t  byte_en,
-                                                      bit             is_read,
-                                                      uvm_reg_map     map);
-
-        virtual function void build();
-            this.low_threshold = new("low_threshold");
-            this.low_threshold.configure(this, 16, 0, "RW", 0, 'h0, 1, 1, 0);
-            this.high_threshold = new("high_threshold");
-            this.high_threshold.configure(this, 16, 16, "RW", 0, 'h0, 1, 1, 0);
-            if (has_coverage(UVM_CVR_REG_BITS)) begin
-                foreach(low_threshold_bit_cg[bt]) low_threshold_bit_cg[bt] = new();
-                foreach(high_threshold_bit_cg[bt]) high_threshold_bit_cg[bt] = new();
-            end
-            if (has_coverage(UVM_CVR_FIELD_VALS))
-                fld_cg = new();
-        endfunction : build
-    endclass : soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0
-
-    // Reg - soc_ifc_reg::CPTRA_iTRNG_ENTROPY_CONFIG_1
-    class soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1 extends uvm_reg;
-        protected uvm_reg_data_t m_current;
-        protected uvm_reg_data_t m_data;
-        protected bit            m_is_read;
-
-        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1_bit_cg repetition_count_bit_cg[16];
-        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1_bit_cg RSVD_bit_cg[16];
-        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1_fld_cg fld_cg;
-        rand uvm_reg_field repetition_count;
-        rand uvm_reg_field RSVD;
-
-        function new(string name = "soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1");
-            super.new(name, 32, build_coverage(UVM_CVR_ALL));
-        endfunction : new
-        extern virtual function void sample_values();
-        extern protected virtual function void sample(uvm_reg_data_t  data,
-                                                      uvm_reg_data_t  byte_en,
-                                                      bit             is_read,
-                                                      uvm_reg_map     map);
-
-        virtual function void build();
-            this.repetition_count = new("repetition_count");
-            this.repetition_count.configure(this, 16, 0, "RW", 0, 'h0, 1, 1, 0);
-            this.RSVD = new("RSVD");
-            this.RSVD.configure(this, 16, 16, "RW", 0, 'h0, 1, 1, 0);
-            if (has_coverage(UVM_CVR_REG_BITS)) begin
-                foreach(repetition_count_bit_cg[bt]) repetition_count_bit_cg[bt] = new();
-                foreach(RSVD_bit_cg[bt]) RSVD_bit_cg[bt] = new();
-            end
-            if (has_coverage(UVM_CVR_FIELD_VALS))
-                fld_cg = new();
-        endfunction : build
-    endclass : soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1
-
     // Reg - soc_ifc_reg::CPTRA_RSVD_REG
     class soc_ifc_reg__CPTRA_RSVD_REG extends uvm_reg;
         protected uvm_reg_data_t m_current;
@@ -1518,6 +1473,246 @@ package soc_ifc_reg_uvm;
                 fld_cg = new();
         endfunction : build
     endclass : soc_ifc_reg__CPTRA_OWNER_PK_HASH_LOCK
+
+    // Reg - soc_ifc_reg::CPTRA_iTRNG_ENTROPY_CONFIG_0
+    class soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0 extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0_bit_cg low_threshold_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0_bit_cg high_threshold_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0_fld_cg fld_cg;
+        rand uvm_reg_field low_threshold;
+        rand uvm_reg_field high_threshold;
+
+        function new(string name = "soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.low_threshold = new("low_threshold");
+            this.low_threshold.configure(this, 16, 0, "RW", 0, 'h0, 1, 1, 0);
+            this.high_threshold = new("high_threshold");
+            this.high_threshold.configure(this, 16, 16, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(low_threshold_bit_cg[bt]) low_threshold_bit_cg[bt] = new();
+                foreach(high_threshold_bit_cg[bt]) high_threshold_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0
+
+    // Reg - soc_ifc_reg::CPTRA_iTRNG_ENTROPY_CONFIG_1
+    class soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1 extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1_bit_cg repetition_count_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1_bit_cg RSVD_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1_fld_cg fld_cg;
+        rand uvm_reg_field repetition_count;
+        rand uvm_reg_field RSVD;
+
+        function new(string name = "soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.repetition_count = new("repetition_count");
+            this.repetition_count.configure(this, 16, 0, "RW", 0, 'h0, 1, 1, 0);
+            this.RSVD = new("RSVD");
+            this.RSVD.configure(this, 16, 16, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(repetition_count_bit_cg[bt]) repetition_count_bit_cg[bt] = new();
+                foreach(RSVD_bit_cg[bt]) RSVD_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1
+
+    // Reg - soc_ifc_reg::CPTRA_iTRNG_ENTROPY_CONFIG_2
+    class soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2 extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2_bit_cg fips_window_size_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2_bit_cg single_bit_mode_bit_cg[1];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2_bit_cg rng_bit_sel_bit_cg[2];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2_bit_cg RSVD_bit_cg[12];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2_bit_cg bypass_mode_bit_cg[1];
+        soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2_fld_cg fld_cg;
+        rand uvm_reg_field fips_window_size;
+        rand uvm_reg_field single_bit_mode;
+        rand uvm_reg_field rng_bit_sel;
+        rand uvm_reg_field RSVD;
+        rand uvm_reg_field bypass_mode;
+
+        function new(string name = "soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.fips_window_size = new("fips_window_size");
+            this.fips_window_size.configure(this, 16, 0, "RW", 0, 'h0, 1, 1, 0);
+            this.single_bit_mode = new("single_bit_mode");
+            this.single_bit_mode.configure(this, 1, 16, "RW", 0, 'h0, 1, 1, 0);
+            this.rng_bit_sel = new("rng_bit_sel");
+            this.rng_bit_sel.configure(this, 2, 17, "RW", 0, 'h0, 1, 1, 0);
+            this.RSVD = new("RSVD");
+            this.RSVD.configure(this, 12, 19, "RW", 0, 'h0, 1, 1, 0);
+            this.bypass_mode = new("bypass_mode");
+            this.bypass_mode.configure(this, 1, 31, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(fips_window_size_bit_cg[bt]) fips_window_size_bit_cg[bt] = new();
+                foreach(single_bit_mode_bit_cg[bt]) single_bit_mode_bit_cg[bt] = new();
+                foreach(rng_bit_sel_bit_cg[bt]) rng_bit_sel_bit_cg[bt] = new();
+                foreach(RSVD_bit_cg[bt]) RSVD_bit_cg[bt] = new();
+                foreach(bypass_mode_bit_cg[bt]) bypass_mode_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2
+
+    // Reg - soc_ifc_reg::CPTRA_iTRNG1_ENTROPY_CONFIG_0
+    class soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_0 extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_0_bit_cg low_threshold_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_0_bit_cg high_threshold_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_0_fld_cg fld_cg;
+        rand uvm_reg_field low_threshold;
+        rand uvm_reg_field high_threshold;
+
+        function new(string name = "soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_0");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.low_threshold = new("low_threshold");
+            this.low_threshold.configure(this, 16, 0, "RW", 0, 'h0, 1, 1, 0);
+            this.high_threshold = new("high_threshold");
+            this.high_threshold.configure(this, 16, 16, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(low_threshold_bit_cg[bt]) low_threshold_bit_cg[bt] = new();
+                foreach(high_threshold_bit_cg[bt]) high_threshold_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_0
+
+    // Reg - soc_ifc_reg::CPTRA_iTRNG1_ENTROPY_CONFIG_1
+    class soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_1 extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_1_bit_cg repetition_count_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_1_bit_cg RSVD_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_1_fld_cg fld_cg;
+        rand uvm_reg_field repetition_count;
+        rand uvm_reg_field RSVD;
+
+        function new(string name = "soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_1");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.repetition_count = new("repetition_count");
+            this.repetition_count.configure(this, 16, 0, "RW", 0, 'h0, 1, 1, 0);
+            this.RSVD = new("RSVD");
+            this.RSVD.configure(this, 16, 16, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(repetition_count_bit_cg[bt]) repetition_count_bit_cg[bt] = new();
+                foreach(RSVD_bit_cg[bt]) RSVD_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_1
+
+    // Reg - soc_ifc_reg::CPTRA_iTRNG1_ENTROPY_CONFIG_2
+    class soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2 extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2_bit_cg fips_window_size_bit_cg[16];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2_bit_cg single_bit_mode_bit_cg[1];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2_bit_cg rng_bit_sel_bit_cg[2];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2_bit_cg RSVD_bit_cg[12];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2_bit_cg bypass_mode_bit_cg[1];
+        soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2_fld_cg fld_cg;
+        rand uvm_reg_field fips_window_size;
+        rand uvm_reg_field single_bit_mode;
+        rand uvm_reg_field rng_bit_sel;
+        rand uvm_reg_field RSVD;
+        rand uvm_reg_field bypass_mode;
+
+        function new(string name = "soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.fips_window_size = new("fips_window_size");
+            this.fips_window_size.configure(this, 16, 0, "RW", 0, 'h0, 1, 1, 0);
+            this.single_bit_mode = new("single_bit_mode");
+            this.single_bit_mode.configure(this, 1, 16, "RW", 0, 'h0, 1, 1, 0);
+            this.rng_bit_sel = new("rng_bit_sel");
+            this.rng_bit_sel.configure(this, 2, 17, "RW", 0, 'h0, 1, 1, 0);
+            this.RSVD = new("RSVD");
+            this.RSVD.configure(this, 12, 19, "RW", 0, 'h0, 1, 1, 0);
+            this.bypass_mode = new("bypass_mode");
+            this.bypass_mode.configure(this, 1, 31, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(fips_window_size_bit_cg[bt]) fips_window_size_bit_cg[bt] = new();
+                foreach(single_bit_mode_bit_cg[bt]) single_bit_mode_bit_cg[bt] = new();
+                foreach(rng_bit_sel_bit_cg[bt]) rng_bit_sel_bit_cg[bt] = new();
+                foreach(RSVD_bit_cg[bt]) RSVD_bit_cg[bt] = new();
+                foreach(bypass_mode_bit_cg[bt]) bypass_mode_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2
 
     // Reg - soc_ifc_reg::fuse_uds_seed
     class soc_ifc_reg__fuse_uds_seed extends uvm_reg;
@@ -3004,11 +3199,17 @@ package soc_ifc_reg_uvm;
         soc_ifc_reg__internal_hw_error_fatal_mask_bit_cg mask_dccm_ecc_unc_bit_cg[1];
         soc_ifc_reg__internal_hw_error_fatal_mask_bit_cg mask_nmi_pin_bit_cg[1];
         soc_ifc_reg__internal_hw_error_fatal_mask_bit_cg mask_crypto_err_bit_cg[1];
+        soc_ifc_reg__internal_hw_error_fatal_mask_bit_cg mask_kv_error_bit_cg[1];
+        soc_ifc_reg__internal_hw_error_fatal_mask_bit_cg shadow_storage_err_bit_cg[1];
+        soc_ifc_reg__internal_hw_error_fatal_mask_bit_cg fsm_error_bit_cg[1];
         soc_ifc_reg__internal_hw_error_fatal_mask_fld_cg fld_cg;
         rand uvm_reg_field mask_iccm_ecc_unc;
         rand uvm_reg_field mask_dccm_ecc_unc;
         rand uvm_reg_field mask_nmi_pin;
         rand uvm_reg_field mask_crypto_err;
+        rand uvm_reg_field mask_kv_error;
+        rand uvm_reg_field shadow_storage_err;
+        rand uvm_reg_field fsm_error;
 
         function new(string name = "soc_ifc_reg__internal_hw_error_fatal_mask");
             super.new(name, 32, build_coverage(UVM_CVR_ALL));
@@ -3028,11 +3229,20 @@ package soc_ifc_reg_uvm;
             this.mask_nmi_pin.configure(this, 1, 2, "RW", 0, 'h0, 1, 1, 0);
             this.mask_crypto_err = new("mask_crypto_err");
             this.mask_crypto_err.configure(this, 1, 3, "RO", 0, 'h0, 1, 1, 0);
+            this.mask_kv_error = new("mask_kv_error");
+            this.mask_kv_error.configure(this, 1, 4, "RO", 0, 'h0, 1, 1, 0);
+            this.shadow_storage_err = new("shadow_storage_err");
+            this.shadow_storage_err.configure(this, 1, 5, "RO", 0, 'h0, 1, 1, 0);
+            this.fsm_error = new("fsm_error");
+            this.fsm_error.configure(this, 1, 6, "RO", 0, 'h0, 1, 1, 0);
             if (has_coverage(UVM_CVR_REG_BITS)) begin
                 foreach(mask_iccm_ecc_unc_bit_cg[bt]) mask_iccm_ecc_unc_bit_cg[bt] = new();
                 foreach(mask_dccm_ecc_unc_bit_cg[bt]) mask_dccm_ecc_unc_bit_cg[bt] = new();
                 foreach(mask_nmi_pin_bit_cg[bt]) mask_nmi_pin_bit_cg[bt] = new();
                 foreach(mask_crypto_err_bit_cg[bt]) mask_crypto_err_bit_cg[bt] = new();
+                foreach(mask_kv_error_bit_cg[bt]) mask_kv_error_bit_cg[bt] = new();
+                foreach(shadow_storage_err_bit_cg[bt]) shadow_storage_err_bit_cg[bt] = new();
+                foreach(fsm_error_bit_cg[bt]) fsm_error_bit_cg[bt] = new();
             end
             if (has_coverage(UVM_CVR_FIELD_VALS))
                 fld_cg = new();
@@ -3258,6 +3468,156 @@ package soc_ifc_reg_uvm;
                 fld_cg = new();
         endfunction : build
     endclass : soc_ifc_reg__internal_rv_mtimecmp_h
+
+    // Reg - soc_ifc_reg::internal_iccm_fmc_start_addr
+    class soc_ifc_reg__internal_iccm_fmc_start_addr extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__internal_iccm_fmc_start_addr_bit_cg addr_bit_cg[18];
+        soc_ifc_reg__internal_iccm_fmc_start_addr_fld_cg fld_cg;
+        rand uvm_reg_field addr;
+
+        function new(string name = "soc_ifc_reg__internal_iccm_fmc_start_addr");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.addr = new("addr");
+            this.addr.configure(this, 18, 0, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(addr_bit_cg[bt]) addr_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__internal_iccm_fmc_start_addr
+
+    // Reg - soc_ifc_reg::internal_iccm_fmc_end_addr
+    class soc_ifc_reg__internal_iccm_fmc_end_addr extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__internal_iccm_fmc_end_addr_bit_cg addr_bit_cg[18];
+        soc_ifc_reg__internal_iccm_fmc_end_addr_fld_cg fld_cg;
+        rand uvm_reg_field addr;
+
+        function new(string name = "soc_ifc_reg__internal_iccm_fmc_end_addr");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.addr = new("addr");
+            this.addr.configure(this, 18, 0, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(addr_bit_cg[bt]) addr_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__internal_iccm_fmc_end_addr
+
+    // Reg - soc_ifc_reg::internal_iccm_rt_start_addr
+    class soc_ifc_reg__internal_iccm_rt_start_addr extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__internal_iccm_rt_start_addr_bit_cg addr_bit_cg[18];
+        soc_ifc_reg__internal_iccm_rt_start_addr_fld_cg fld_cg;
+        rand uvm_reg_field addr;
+
+        function new(string name = "soc_ifc_reg__internal_iccm_rt_start_addr");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.addr = new("addr");
+            this.addr.configure(this, 18, 0, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(addr_bit_cg[bt]) addr_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__internal_iccm_rt_start_addr
+
+    // Reg - soc_ifc_reg::internal_iccm_rt_end_addr
+    class soc_ifc_reg__internal_iccm_rt_end_addr extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__internal_iccm_rt_end_addr_bit_cg addr_bit_cg[18];
+        soc_ifc_reg__internal_iccm_rt_end_addr_fld_cg fld_cg;
+        rand uvm_reg_field addr;
+
+        function new(string name = "soc_ifc_reg__internal_iccm_rt_end_addr");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.addr = new("addr");
+            this.addr.configure(this, 18, 0, "RW", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(addr_bit_cg[bt]) addr_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__internal_iccm_rt_end_addr
+
+    // Reg - soc_ifc_reg::internal_iccm_region_lock
+    class soc_ifc_reg__internal_iccm_region_lock extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        soc_ifc_reg__internal_iccm_region_lock_bit_cg lock_bit_cg[1];
+        soc_ifc_reg__internal_iccm_region_lock_fld_cg fld_cg;
+        rand uvm_reg_field lock;
+
+        function new(string name = "soc_ifc_reg__internal_iccm_region_lock");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.lock = new("lock");
+            this.lock.configure(this, 1, 0, "W1S", 0, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(lock_bit_cg[bt]) lock_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : soc_ifc_reg__internal_iccm_region_lock
 
     // Reg - soc_ifc_reg::intr_block_t::global_intr_en_t
     class soc_ifc_reg__intr_block_t__global_intr_en_t extends uvm_reg;
@@ -4828,14 +5188,18 @@ package soc_ifc_reg_uvm;
         rand soc_ifc_reg__CPTRA_FUSE_VALID_AXI_USER CPTRA_FUSE_VALID_AXI_USER;
         rand soc_ifc_reg__CPTRA_FUSE_AXI_USER_LOCK CPTRA_FUSE_AXI_USER_LOCK;
         rand soc_ifc_reg__CPTRA_WDT_CFG CPTRA_WDT_CFG[2];
-        rand soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0 CPTRA_iTRNG_ENTROPY_CONFIG_0;
-        rand soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1 CPTRA_iTRNG_ENTROPY_CONFIG_1;
         rand soc_ifc_reg__CPTRA_RSVD_REG CPTRA_RSVD_REG[2];
         rand soc_ifc_reg__CPTRA_HW_CAPABILITIES CPTRA_HW_CAPABILITIES;
         rand soc_ifc_reg__CPTRA_FW_CAPABILITIES CPTRA_FW_CAPABILITIES;
         rand soc_ifc_reg__CPTRA_CAP_LOCK CPTRA_CAP_LOCK;
         rand soc_ifc_reg__CPTRA_OWNER_PK_HASH CPTRA_OWNER_PK_HASH[12];
         rand soc_ifc_reg__CPTRA_OWNER_PK_HASH_LOCK CPTRA_OWNER_PK_HASH_LOCK;
+        rand soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_0 CPTRA_iTRNG_ENTROPY_CONFIG_0;
+        rand soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_1 CPTRA_iTRNG_ENTROPY_CONFIG_1;
+        rand soc_ifc_reg__CPTRA_iTRNG_ENTROPY_CONFIG_2 CPTRA_iTRNG_ENTROPY_CONFIG_2;
+        rand soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_0 CPTRA_iTRNG1_ENTROPY_CONFIG_0;
+        rand soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_1 CPTRA_iTRNG1_ENTROPY_CONFIG_1;
+        rand soc_ifc_reg__CPTRA_iTRNG1_ENTROPY_CONFIG_2 CPTRA_iTRNG1_ENTROPY_CONFIG_2;
         rand soc_ifc_reg__fuse_uds_seed fuse_uds_seed[16];
         rand soc_ifc_reg__fuse_field_entropy fuse_field_entropy[8];
         rand soc_ifc_reg__fuse_vendor_pk_hash fuse_vendor_pk_hash[12];
@@ -4891,6 +5255,11 @@ package soc_ifc_reg_uvm;
         rand soc_ifc_reg__internal_rv_mtime_h internal_rv_mtime_h;
         rand soc_ifc_reg__internal_rv_mtimecmp_l internal_rv_mtimecmp_l;
         rand soc_ifc_reg__internal_rv_mtimecmp_h internal_rv_mtimecmp_h;
+        rand soc_ifc_reg__internal_iccm_fmc_start_addr internal_iccm_fmc_start_addr;
+        rand soc_ifc_reg__internal_iccm_fmc_end_addr internal_iccm_fmc_end_addr;
+        rand soc_ifc_reg__internal_iccm_rt_start_addr internal_iccm_rt_start_addr;
+        rand soc_ifc_reg__internal_iccm_rt_end_addr internal_iccm_rt_end_addr;
+        rand soc_ifc_reg__internal_iccm_region_lock internal_iccm_region_lock;
         rand soc_ifc_reg__intr_block_t intr_block_rf;
 
         function new(string name = "soc_ifc_reg");
@@ -5109,16 +5478,6 @@ package soc_ifc_reg_uvm;
                 this.CPTRA_WDT_CFG[i0].build();
                 this.default_map.add_reg(this.CPTRA_WDT_CFG[i0], 'h110 + i0*'h4);
             end
-            this.CPTRA_iTRNG_ENTROPY_CONFIG_0 = new("CPTRA_iTRNG_ENTROPY_CONFIG_0");
-            this.CPTRA_iTRNG_ENTROPY_CONFIG_0.configure(this);
-
-            this.CPTRA_iTRNG_ENTROPY_CONFIG_0.build();
-            this.default_map.add_reg(this.CPTRA_iTRNG_ENTROPY_CONFIG_0, 'h118);
-            this.CPTRA_iTRNG_ENTROPY_CONFIG_1 = new("CPTRA_iTRNG_ENTROPY_CONFIG_1");
-            this.CPTRA_iTRNG_ENTROPY_CONFIG_1.configure(this);
-
-            this.CPTRA_iTRNG_ENTROPY_CONFIG_1.build();
-            this.default_map.add_reg(this.CPTRA_iTRNG_ENTROPY_CONFIG_1, 'h11c);
             foreach(this.CPTRA_RSVD_REG[i0]) begin
                 this.CPTRA_RSVD_REG[i0] = new($sformatf("CPTRA_RSVD_REG[%0d]", i0));
                 this.CPTRA_RSVD_REG[i0].configure(this);
@@ -5153,6 +5512,36 @@ package soc_ifc_reg_uvm;
 
             this.CPTRA_OWNER_PK_HASH_LOCK.build();
             this.default_map.add_reg(this.CPTRA_OWNER_PK_HASH_LOCK, 'h170);
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_0 = new("CPTRA_iTRNG_ENTROPY_CONFIG_0");
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_0.configure(this);
+
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_0.build();
+            this.default_map.add_reg(this.CPTRA_iTRNG_ENTROPY_CONFIG_0, 'h180);
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_1 = new("CPTRA_iTRNG_ENTROPY_CONFIG_1");
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_1.configure(this);
+
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_1.build();
+            this.default_map.add_reg(this.CPTRA_iTRNG_ENTROPY_CONFIG_1, 'h184);
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_2 = new("CPTRA_iTRNG_ENTROPY_CONFIG_2");
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_2.configure(this);
+
+            this.CPTRA_iTRNG_ENTROPY_CONFIG_2.build();
+            this.default_map.add_reg(this.CPTRA_iTRNG_ENTROPY_CONFIG_2, 'h188);
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_0 = new("CPTRA_iTRNG1_ENTROPY_CONFIG_0");
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_0.configure(this);
+
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_0.build();
+            this.default_map.add_reg(this.CPTRA_iTRNG1_ENTROPY_CONFIG_0, 'h18c);
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_1 = new("CPTRA_iTRNG1_ENTROPY_CONFIG_1");
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_1.configure(this);
+
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_1.build();
+            this.default_map.add_reg(this.CPTRA_iTRNG1_ENTROPY_CONFIG_1, 'h190);
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_2 = new("CPTRA_iTRNG1_ENTROPY_CONFIG_2");
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_2.configure(this);
+
+            this.CPTRA_iTRNG1_ENTROPY_CONFIG_2.build();
+            this.default_map.add_reg(this.CPTRA_iTRNG1_ENTROPY_CONFIG_2, 'h194);
             foreach(this.fuse_uds_seed[i0]) begin
                 this.fuse_uds_seed[i0] = new($sformatf("fuse_uds_seed[%0d]", i0));
                 this.fuse_uds_seed[i0].configure(this);
@@ -5454,6 +5843,31 @@ package soc_ifc_reg_uvm;
 
             this.internal_rv_mtimecmp_h.build();
             this.default_map.add_reg(this.internal_rv_mtimecmp_h, 'h64c);
+            this.internal_iccm_fmc_start_addr = new("internal_iccm_fmc_start_addr");
+            this.internal_iccm_fmc_start_addr.configure(this);
+
+            this.internal_iccm_fmc_start_addr.build();
+            this.default_map.add_reg(this.internal_iccm_fmc_start_addr, 'h650);
+            this.internal_iccm_fmc_end_addr = new("internal_iccm_fmc_end_addr");
+            this.internal_iccm_fmc_end_addr.configure(this);
+
+            this.internal_iccm_fmc_end_addr.build();
+            this.default_map.add_reg(this.internal_iccm_fmc_end_addr, 'h654);
+            this.internal_iccm_rt_start_addr = new("internal_iccm_rt_start_addr");
+            this.internal_iccm_rt_start_addr.configure(this);
+
+            this.internal_iccm_rt_start_addr.build();
+            this.default_map.add_reg(this.internal_iccm_rt_start_addr, 'h658);
+            this.internal_iccm_rt_end_addr = new("internal_iccm_rt_end_addr");
+            this.internal_iccm_rt_end_addr.configure(this);
+
+            this.internal_iccm_rt_end_addr.build();
+            this.default_map.add_reg(this.internal_iccm_rt_end_addr, 'h65c);
+            this.internal_iccm_region_lock = new("internal_iccm_region_lock");
+            this.internal_iccm_region_lock.configure(this);
+
+            this.internal_iccm_region_lock.build();
+            this.default_map.add_reg(this.internal_iccm_region_lock, 'h660);
             this.intr_block_rf = new("intr_block_rf");
             this.intr_block_rf.configure(this);
             this.intr_block_rf.build();

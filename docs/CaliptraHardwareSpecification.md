@@ -43,6 +43,9 @@ For information on the Caliptra Core, see the [High level architecture](https://
 * [SHA3](#sha3)
 * [ML-KEM](#adams-bridge-kyber-ml-kem)
 
+## Pre-release Features
+* [Key Vault Boot Flow Transition Enforcement](#key-vault-boot-flow-transition-enforcement) -- HW-enforced DICE key integrity monitoring and slot access control across boot phases
+
 
 ## Boot FSM
 
@@ -264,11 +267,21 @@ The RISC-V processor is able to access the SoC mailbox SRAM using a direct acces
 
 ## Security state
 
-Caliptra uses the MSB of the security state input to determine whether or not Caliptra is in debug mode.
+The security state input is a packed value encoded as `{debug_locked[3:0], device_lifecycle[1:0]}`. Caliptra uses the `debug_locked` field to determine whether or not Caliptra is in debug mode.
 
-When Caliptra is in debug mode:
+To harden this security-critical decision against fault-injection (glitch) attacks, `debug_locked` is a multi-bit (MuBi4) encoded value rather than a single bit:
 
-* Security state MSB is set to 0.
+* `debug_locked` = `4'h6` (MuBi4True) &rarr; debug is **locked** (secure).
+* `debug_locked` = `4'h9` (MuBi4False) &rarr; debug is **unlocked** (debug mode).
+
+The two legal encodings are bitwise complements, so a single- or multi-bit glitch is unlikely to convert one legal value into the other. Caliptra evaluates the field with a fail-secure policy:
+
+* The "debug unlocked" decision uses a *strict* test: only the exact `4'h9` encoding unlocks debug. Any other value (including any invalid encoding) leaves debug locked.
+* The "debug locked" decision uses a *loose* test: `4'h6` and any invalid encoding are all treated as locked.
+
+Consequently, any value other than the two legal MuBi4 encodings resolves to debug **locked**. Integrators must drive one of the two legal MuBi4 values on the external `security_state` strap; see the Caliptra Integration Specification for the strap layout.
+
+When Caliptra is in debug mode (`debug_locked` = MuBi4False):
 
 * Caliptra JTAG is opened for the microcontroller and HW debug.
 
@@ -437,8 +450,11 @@ These are the top level signals defined in caliptra\_top.
 
 | Name        | Input or output | Description                                                                                             |
 | :---------- | :-------------- | :------------ |
-| itrng_data  | input           | Physical true random noise source data                                                                  |
-| itrng_valid | input           | Valid is asserted high for one cycle when data is valid. The expected valid output rate is about 50KHz. |
+| itrng0_data  | input           | Primary physical true random noise source (ES0) data. |
+| itrng0_valid | input           | Primary source valid, asserted high for one cycle when data is valid. The expected valid output rate is about 50KHz. |
+| itrng1_data  | input           | Secondary physical true random noise source (ES1) data, used only when the dual iTRNG entropy combiner is enabled; tie to 0 if unused. |
+| itrng1_valid | input           | Secondary source valid, asserted high for one cycle when data is valid. Used only in dual-iTRNG mode; tie to 0 if unused. |
+| itrng1_en    | input           | Dual iTRNG enable strap: enables the secondary entropy source (ES1) and the SHA3-384 entropy combiner. Tie to 0 for a single iTRNG. See [Dual iTRNG entropy combiner](#dual-itrng-entropy-combiner). |
 
 The following figure shows the top level signals defined in caliptra\_top.
 
@@ -587,6 +603,74 @@ count tests:
 The methodology used for calculating the repetition count threshold in the
 ROM boot phase can be directly applied for this test as well. The threshold is
 applied on a per-noise-source basis.
+
+
+## Dual iTRNG entropy combiner
+
+Some integrations require a **second physical noise source** — for example, a
+secondary noise-generation technology deployed alongside the primary one. To
+support this, Caliptra can instantiate a **second `entropy_src` (ES1)** next to
+the primary source (`ES0`) while still feeding a **single CSRNG**. A dedicated
+**SHA3-384 entropy combiner** sits between the two entropy sources and the CSRNG
+and merges their conditioned outputs. This feature is only available when the
+integrated TRNG is instantiated (`CALIPTRA_INTERNAL_TRNG`) and, per the interface
+rules, is only enabled in Subsystem mode.
+The following figure shows the dual iTRNG entropy combiner block.
+
+*Figure: Dual iTRNG entropy combiner block*
+
+![](./images/dual_entropy.png)
+
+The combiner presents a single `entropy_src_hw_if` interface to CSRNG
+and drives one such interface to each of ES0 and ES1. It operates in one of two
+modes, selected by `CPTRA_HW_CONFIG.dual_iTRNG_en`:
+
+* **Bypass mode (`dual_iTRNG_en == 0`, default):** the combiner is transparent.
+  A CSRNG entropy request is forwarded to ES0 and ES0's response is returned
+  unchanged; ES1 is never requested. This is functionally identical to the
+  single-iTRNG datapath, so the default behavior of existing integrations is
+  unchanged.
+* **Combine mode (`dual_iTRNG_en == 1`):** one CSRNG request is fanned out to
+  both ES0 and ES1. The combiner waits until both 384-bit conditioned seeds are
+  captured, concatenates them as `ES0 || ES1` (768 bits — one SHA3-384 block,
+  because 768 < the 832-bit SHA3-384 rate), hashes them through the shared
+  `ot_sha3` gates, and returns the single 384-bit digest to CSRNG with one
+  acknowledge. The FIPS status returned to CSRNG follows a configurable policy
+  (AND of both sources by default, ES0-only, or a firmware-programmed value).
+
+### Enabling the feature
+
+Combine mode is enabled by `CPTRA_HW_CONFIG.dual_iTRNG_en`, a software-readable
+bit that hardware drives from a dedicated `itrng1_en` integration input. The bit
+resolves to 1 only in Subsystem mode with the internal TRNG present; in any other
+configuration it reads 0 and the combiner stays in bypass. The same `itrng1_en`
+input also gates the secondary physical-source pins (`itrng1_data` /
+`itrng1_valid`). Each entropy source has its own external request output
+(`etrng0_req` for ES0, `etrng1_req` for ES1).
+
+### Power-on known-answer test (KAT) and AHB lock
+
+Because FIPS certification requires a power-on KAT of every cryptographic block,
+the combiner exposes an AHB-lite register interface used **only** by ROM. ROM
+runs a self-contained KAT by writing a fixed message into `KAT_MSG`, programming
+`KAT_MSG_LEN`, and pulsing `KAT_CTRL.start`; the combiner hashes that bounded
+single-block message through the same `ot_sha3` datapath used operationally and
+exposes the result in `KAT_DIGEST`. After the KAT, ROM sets the write-once
+multi-bit (MuBi4) `AHB_LOCK`. Once locked, the KAT registers are zeroized and
+read back as 0, and the FIPS combine policy is frozen, so runtime firmware cannot
+observe KAT state or weaken the combination. Entropy never appears in any
+AHB-readable register — the ES0/ES1 → combiner → CSRNG path is internal only.
+
+### Fault handling
+
+The combiner is fault-hardened consistently with the surrounding OpenTitan
+blocks: `AHB_LOCK` uses a MuBi4 encoding that is fail-safe to *locked*, and the
+datapath sequencer uses a sparse Hamming-distance-3 (HD-3) FSM encoding. A
+single-bit glitch that produces an undefined FSM code is trapped to a terminal
+error state and latched into the combiner's error-interrupt status (alongside the
+`ot_sha3` countermeasure errors). The `cs_aes_halt` current-management
+handshake between each entropy source and CSRNG is terminated locally inside the
+combiner so that a conditioner is never left waiting on an acknowledge.
 
 
 ## External-TRNG REQ HW API
@@ -752,7 +836,7 @@ The SHA512 architecture inputs and outputs are described in the following table.
 
 ### Address map
 
-The SHA512 address map is shown here: [sha512\_reg — clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.sha512_reg)
+The SHA512 address map is shown here: [sha512\_reg -- clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.sha512_reg)
 
 ### Pseudocode
 
@@ -876,7 +960,7 @@ The SHA256 architecture inputs and outputs are described as follows.
 
 ### Address map
 
-The SHA256 address map is shown here: [sha256\_reg — clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.sha256_reg).
+The SHA256 address map is shown here: [sha256\_reg -- clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.sha256_reg).
 
 ### Pseudocode
 
@@ -1178,7 +1262,7 @@ The HMAC architecture inputs and outputs are described in the following table.
 
 ### Address map
 
-The HMAC address map is shown here: [hmac\_reg — clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.hmac_reg).
+The HMAC address map is shown here: [hmac\_reg -- clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.hmac_reg).
 
 ### Pseudocode
 
@@ -1390,7 +1474,7 @@ The ECC architecture inputs and outputs are described in the following table.
 
 ### Address map
 
-The ECC address map is shown here: [ecc\_reg — clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.ecc_reg).
+The ECC address map is shown here: [ecc\_reg -- clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.ecc_reg).
 
 ### Pseudocode
 
@@ -1628,21 +1712,21 @@ The LMS accelerator integrated into SHA256 architecture inputs and outputs are d
 
 ### Address map
 
-The address map for LMS accelerator integrated into SHA256 is shown here: [sha256\_reg — clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.sha256_reg).
+The address map for LMS accelerator integrated into SHA256 is shown here: [sha256\_reg -- clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.sha256_reg).
 
 ## Adams Bridge - Dilithium (ML-DSA)
 
 Please refer to the [Adams-bridge specification](https://github.com/chipsalliance/adams-bridge/blob/main/docs/AdamsBridgeHardwareSpecification.md)
 
 ### Address map
-Address map of ML-DSA accelerator is shown here:  [ML-DSA\_reg — clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.abr_reg)
+Address map of ML-DSA accelerator is shown here:  [ML-DSA\_reg -- clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.abr_reg)
 
 ## Adams Bridge Kyber ML-KEM
 
 Please refer to the [Adams-bridge specification](https://github.com/chipsalliance/adams-bridge/blob/main/docs/AdamsBridgeHardwareSpecification.md)
 
 ### Address map
-Address map of ML-KEM accelerator is shown here:  [ML-KEM\_reg — clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.abr_reg)
+Address map of ML-KEM accelerator is shown here:  [ML-KEM\_reg -- clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.abr_reg)
 
 ## AES
 
@@ -1674,7 +1758,7 @@ The AES architecture inputs and outputs are described in the following table.
 | DATA_OUT                           | output          | Output block result of encryption or decryption. Stored in four 32-bit registers.       |
 | CTRL_SHADOWED.MANUAL_OPERATION     | input           | Configures the AES core to operation in manual mode.       |
 | CTRL_SHADOWED.PRNG_RESEED_RATE     | input           | Configures the rate of reseeding the internal PRNG used for masking.       |
-| CTRL_SHADOWED.SIDELOAD             | input           | When asserted, AES core will use the key from the keyvault interface.       |
+| CTRL_SHADOWED.SIDELOAD             | input           | When asserted, AES core will use the key from the key vault interface.       |
 | CTRL_SHADOWED.KEY_LEN              | input           | Configures the AES key length. Supports 128, 192, and 256-bit keys.      |
 | CTRL_SHADOWED.MODE                 | input           | Configures the AES block cipher mode.      |
 | CTRL_SHADOWED.OPERATION            | input           | Configures the AES core to operate in encryption or decryption modes.      |
@@ -1695,7 +1779,7 @@ The AES architecture inputs and outputs are described in the following table.
 
 ### Address map
 
-The AES address map is shown here: [aes\_clp\_reg — clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.aes_clp_reg).
+The AES address map is shown here: [aes\_clp\_reg -- clp Reference (chipsalliance.github.io)](https://chipsalliance.github.io/caliptra-rtl/main/internal-regs/?p=clp.aes_clp_reg).
 
 ### SCA countermeasures
 
@@ -2435,6 +2519,49 @@ FW must set a last cycle flag before running the last iteration of the SHA engin
 * HW also implements a HW function called SIGN\_PCR. This function takes the PCR digest that was generated by the previous routine and signs it using the key in key slot 7, following the same ECC sign flow defined in the [ECC](#ecc) section.
      * The resulting PCR DIGEST is used only once for signing by the HW. If a new PCR signing is required, GEN\_PCR\_HASH needs to be redone.
 
+### ICCM write hash measurement (PCR4/PCR5)
+
+The SHA-512 accelerator (`sha512_acc_top`) includes an ICCM hash mode that provides hardware-only measurement of all data written to ICCM during firmware loading. This creates a tamper-evident record of what code actually landed in instruction memory, closing the gap between "firmware image was verified" and "firmware image was correctly copied."
+
+#### Overview
+
+Two dedicated PCR entries are used:
+
+| PCR | Name | Reset | Behavior |
+| :-- | :--- | :---- | :------- |
+| PCR4 | ICCM Current | Cleared on `fw_update_reset` (`iccm_unlock`) | Extended from zero on each firmware load — reflects only the currently running image |
+| PCR5 | ICCM Journey | Cleared only on cold reset (`cptra_pwrgood`) | Extended from previous value on each firmware load — accumulates a chain of all images ever loaded |
+
+Both PCR entries are write-protected: only the ICCM hash engine (`pv_write[1]`) can write nonzero values to PCR4 and PCR5. The normal SHA512/crypto PCR extend path (`pv_write[0]`) and firmware AHB writes are blocked from targeting these entries. Firmware may clear PCR4 or PCR5 to zero via `PCR_CTRL[n].clear` as a field escape hatch, but cannot write arbitrary values.
+
+#### Operation
+
+1. **Autonomous arming**: HW measures the ICCM region automatically. The existing per-bank ICCM-write snoop sets a sticky internal `iccm_armed` flag on the very first write it sees after reset (or after `fw_update_reset` releases the `iccm_unlock`-driven clear). On the same cycle, HW acquires the SHA accelerator lock via the LOCK register's `hwset` path, blocking any concurrent SOC access for the duration of the measurement. Firmware does not need to take any action to enable the feature; ROM simply performs the memcpy as normal.
+
+2. **ICCM write capture**: As ROM copies firmware from the mailbox to ICCM via CPU store instructions, each ICCM bank write is captured by the SHA accelerator and accumulated into a SHA-384 hash. The hash runs in parallel with the copy — no backpressure or stall. Data is hashed as little-endian 32-bit words (native CPU byte order). The combinational OR of the live snoop into the `iccm_mode` enable guarantees the very first dword is captured in the same cycle, before `iccm_armed` itself updates on the next clock edge.
+
+3. **Finalization on ICCM lock**: When ROM sets `INTERNAL_ICCM_LOCK`, the SHA accelerator finalizes the hash (padding and last compression), producing a 384-bit ICCM digest.
+
+4. **PCR extend**: An internal FSM then performs proper PCR extend operations:
+   - Reads PCR4 current value (zeros after clear), computes `SHA-384(PCR4 || ICCM_digest)`, writes result to PCR4
+   - Reads PCR5 current value, computes `SHA-384(PCR5 || ICCM_digest)`, writes result to PCR5
+   - The extend uses the same `sha512_core` instance with the same byte ordering as the normal PCR hash extend path, ensuring consistent results
+
+5. **Lock release**: After both PCR extends complete, the sticky `iccm_mode_done` flag latches (blocking re-trigger until the next `iccm_unlock`) and the SHA accelerator lock is released for normal firmware use.
+
+#### Security properties
+
+- HW-autonomous arming closes the bypass window where firmware could "forget" to enable the feature — the hash starts unconditionally on the first ICCM write the snoop sees
+- ICCM measurement is single-shot per boot cycle: once `iccm_mode_done` latches, firmware cannot re-trigger it to overwrite PCR4/PCR5
+- The hash captures the ground truth of ICCM write data at the memory bank interface — eliminating TOCTOU gaps between verification and copy
+- Skipping any step (trigger, copy, or lock) results in empty PCRs, causing attestation failure
+- The feature operates correctly regardless of `boot_flow_monitor_en` — if debug-unlocked tests skip ICCM mode, PCRs stay empty and attestation fails (no security bypass)
+- PCR4 clear mechanism (`pcr4_hwclr`) is tied to `iccm_unlock` (fires on `fw_update_reset`), ensuring fresh measurement on each firmware update
+
+#### Timing impact
+
+The SHA-384 computation runs in parallel with ROM's ICCM copy. Only finalization (~80 cycles) and the two PCR extend operations (~210 cycles total) occur after `ICCM_LOCK` is set. Total added latency: ~290 cycles, invisible to boot time.
+
 ## Key vault
 
 Key Vault (KV) is a register file that stores the keys to be used by the microcontroller, but this register file is not observed by the microcontroller. Each cryptographic function has a control register and functional block designed to read from and write to the KV. 
@@ -2476,7 +2603,11 @@ After programming the key vault read control, FW needs to query the associated k
 
 Similarly, after programming the key vault write control and initiating the cryptographic function that generates the key to be written, FW needs to query the associated key vault write status to confirm that the requested key was generated and written successfully.
 
+While the crypto engine, key vault read, or key vault write blocks are active, the read and write control registers are locked. After reading the status register and confirming that the operation was successful, the next key vault control can be programmed.
+
 When a key is read from the key vault, the API register is locked and any result generated from the cryptographic block is not readable by firmware. The digest can only be sent to the key vault by appropriately programming the key vault write controls. After the cryptographic block completes its operation, the lock is cleared and the key is cleared from the API registers.
+
+Key vault read errors will prevent the crypto engine from accepting new commands. The engine will require zeroization in order to clear the error and resume normal operation.
 
 If multiple iterations of the cryptographic function are required, the key vault read and write controls must be programmed for each iteration. This ensures that the lock is set and the digest is not readable.
 
@@ -2509,6 +2640,39 @@ The following tables describe read, write, and status values for key vault block
 | ready\[0\]    | Key vault control is idle and ready for a command.                                                                                              |
 | valid\[1\]    | Requested flow is done.                                                                                                                         |
 | error\[9:2\]  | SUCCESS - 0x0 - Key Vault flow was successful <br>KV_READ_FAIL - 0x1 - Key Vault Read flow failed <br>KV_WRITE_FAIL - 0x2 - Key Vault Write flow failed |
+
+### Key vault endianness and byte ordering
+
+The Key Vault stores each entry as an array of 16 DWORDs (32-bit words), indexed KV\[0\] through KV\[15\]. The KV read and write clients perform byte and DWORD ordering transformations so that data written by one engine can be correctly consumed by another.
+
+The KV write client has a configurable parameter, `KV_WRITE_SWAP_DWORDS`, that controls DWORD ordering when writing result data into a KV entry. When set to 1 (default), the write client reverses DWORD order so that KV\[0\] holds the most-significant DWORD: KV\[offset\] = data\[N−1−offset\]. When set to 0, DWORDs are stored sequentially: KV\[offset\] = data\[offset\]. The KV read client always reads sequentially from KV\[0\] through KV\[15\]; each engine applies its own register-level mapping.
+
+#### Per-engine endianness conventions
+
+| Engine | Native endianness | KV write SWAP\_DWORDS | KV read register mapping | Notes |
+| :----- | :---------------- | :-------------------- | :----------------------- | :---- |
+| HMAC-512 | Big-endian | 1 (default) | Sequential: BLOCK\[d\] = KV\[d\], KEY\[d\] = KV\[d\] | Block read supports PAD and HMAC auto-padding. |
+| SHA-512 | Big-endian | 1 (default) | Sequential: BLOCK\[d\] = KV\[d\] | Block read supports PAD. |
+| ECC (P-384) | Big-endian | 1 (default) | Sequential: PRIVKEY\[d\] = KV\[d\], SEED\[d\] = KV\[d\] | -- |
+| AES | Little-endian | 0 | Byte swap per DWORD: key\_reg\[d\]\[b\] = KV\_data\[3−b\] | CTRL0.ENDIAN\_SWAP optionally swaps bytes in FW DATA\_IN/DATA\_OUT registers. |
+| ML-KEM | Little-endian | 0 | DWORD-reversed: SEED\_D\[d\] = KV\[N−1−d\], SEED\_Z\[i\] = KV\[2N−1−i\] | Shared key undergoes DWORD reversal in the ABR controller before the write client. |
+| ML-DSA | Little-endian | N/A (no KV write) | DWORD-reversed: SEED\[d\] = KV\[N−1−d\] | -- |
+
+**Write path:** HMAC, SHA-512, and ECC produce results with the most-significant DWORD at the highest internal index; the write client reversal (SWAP\_DWORDS=1) places the most-significant DWORD at KV\[0\]. AES stores its 128-bit (4 DWORD) output sequentially. The ML-KEM shared key is pre-reversed in the ABR controller (`mlkem_sharedkey_data[d] = shared_key[SHAREDKEY_NUM_DWORDS-1-d]`), producing the same KV layout as the big-endian engines despite using SWAP\_DWORDS=0.
+
+**Read path:** Big-endian engines (HMAC, SHA-512, ECC) use sequential mapping; register\[d\] receives KV\[d\]. AES applies a per-DWORD byte swap to convert from big-endian to its little-endian internal format. ML-KEM and ML-DSA reverse the DWORD index (`SEED[d]` is written when `kv_read_offset == N-1-d`), producing a full byte reversal of the original data.
+
+#### Firmware byte-ordering rules
+
+When firmware passes data between engines via software registers (without using KV), it must perform the following transformations. In this table, "big-endian" means the lowest-addressed register (index 0) holds the most-significant DWORD; "little-endian" means index 0 holds the least-significant DWORD. AES is little-endian but additionally byte-swaps each DWORD on the KV read path, so firmware must apply `BSWAP32` per DWORD when writing AES key registers directly.
+
+| Source → Destination | Transformation | Example |
+| :--- | :--- | :--- |
+| Big-endian → big-endian | Copy DWORDs directly | HMAC tag → ECC seed |
+| Big-endian → little-endian | Reverse DWORD order: DEST\[i\] = SRC\[N−1−i\] | HMAC tag → ML-KEM seed |
+| Big-endian → AES | Byte-swap each DWORD: AES\_KEY\[i\] = BSWAP32(src\[i\]) | HMAC tag → AES key |
+| Little-endian → AES | Reverse DWORDs and byte-swap each: AES\_KEY\[i\] = BSWAP32(src\[N−1−i\]) | ML-KEM shared key → AES key |
+| Little-endian → big-endian (non-AES) | Reverse DWORD order only: DEST\[i\] = src\[N−1−i\] | ML-KEM shared key → HMAC block |
 
 ### De-obfuscation engine
 
@@ -2559,6 +2723,236 @@ The following tables describe DOE register and control fields.
 5. State machine resets the appropriate RUN bit when the de-obfuscated key is written to KV. FW can poll this register to know when the flow is complete.
 6. The clear obf secrets command flushes the obfuscation key, the obfuscated UDS, and the field entropy from the internal flops. This should be done by ROM after both de-obfuscation flows are complete.
 
+## Key vault boot flow transition enforcement
+
+The Key Vault Boot Flow Transition Enforcement feature provides hardware-enforced integrity monitoring and access control for DICE key derivation across boot phase transitions (ROM->FMC->RT). It detects ICCM code execution transitions, validates key vault state at each boundary, and atomically applies lock/clear enforcement to key slots.
+
+### Overview
+
+The feature consists of three cooperating blocks:
+
+1. **Boot Flow Monitor** (in `caliptra_top`): Detects ROM->FMC and FMC->RT transitions by observing ICCM memory bank read enables against programmed address regions.
+2. **KV Monitor** (in `kv`): Validates dest_valid permissions and crypto write counts on DICE key slots at each transition boundary.
+3. **KV Enforcement** (in `kv`): Atomically applies lock_wr, lock_use, and slot clearing at each transition.
+
+*Figure: KV Boot Flow Transition Enforcement high-level block diagram*
+
+![](./images/kv_monitor.png)
+
+### Boot flow monitor
+
+The boot flow monitor detects firmware execution phase transitions by spying the ICCM memory interface. It compares bank-level read addresses against programmed FMC and RT region boundaries.
+
+#### ICCM region registers
+
+Four shadow-hardened registers define the FMC and RT code regions within ICCM address space:
+
+| Register | Address | Description |
+| :------- | :------ | :---------- |
+| INTERNAL_ICCM_FMC_START_ADDR | 0x30030650 | Start address of FMC region (18-bit ICCM-relative) |
+| INTERNAL_ICCM_FMC_END_ADDR | 0x30030654 | End address of FMC region (inclusive) |
+| INTERNAL_ICCM_RT_START_ADDR | 0x30030658 | Start address of RT region (18-bit ICCM-relative) |
+| INTERNAL_ICCM_RT_END_ADDR | 0x3003065C | End address of RT region (inclusive) |
+| INTERNAL_ICCM_REGION_LOCK | 0x30030660 | W1S lock -- once set, address registers cannot be modified until reset |
+
+These registers use the `caliptra_prim_subreg_shadow` primitive for glitch hardening:
+- **2-phase write protocol**: Each register must be written twice with the same value to commit. A single write updates only the shadow copy; the second matching write commits to the primary register.
+- **Phase-clear-on-read**: A read operation resets the write phase to 0, preventing stale partial writes from persisting.
+- **Error lockout**: If the shadow and committed copies diverge (storage fault), all further writes are blocked until reset.
+- **Error reporting**: Storage faults assert `CPTRA_HW_ERROR_FATAL.shadow_storage_err[5]`. Phase-1/phase-0 mismatches assert `CPTRA_HW_ERROR_NON_FATAL.shadow_update_err[3]`.
+
+The effective lock for the boot flow monitor is `iccm_region_lock & iccm_all_shadows_committed` -- both the lock register must be set AND all four address registers must have completed their 2-phase writes.
+
+#### Transition detection
+
+The monitor uses MuBi4-encoded signals for glitch resistance:
+
+| Signal | Encoding | Meaning |
+| :----- | :------- | :------ |
+| `boot_flow_fmc` | MuBi4True/False | CPU has begun executing from the FMC region |
+| `boot_flow_rt` | MuBi4True/False | CPU has begun executing from the RT region |
+| `boot_flow_error` | MuBi4True/False | Fatal error detected in boot flow |
+
+Transitions are one-way: once `boot_flow_fmc` becomes True, it remains True until reset. The monitor fires on the first ICCM read within the FMC region (after effective lock is set), and similarly for RT.
+
+#### Error conditions
+
+`boot_flow_error` is asserted (fatal) when any of the following occur:
+- ICCM fetch while region lock is not set or shadow registers are not committed
+- RT region fetch while `boot_flow_fmc` is False (illegal ROM->RT jump -- the RT transition is gated on FMC, so this fires the error without producing a transient `boot_flow_rt` pulse)
+- ICCM fetch outside both the FMC and RT programmed regions after region lock is set (out-of-range execution)
+- Any boot flow MuBi4 signal enters an invalid (non-True, non-False) encoding state
+
+#### Simulation support
+
+In simulation, `boot_flow_monitor_en` defaults to 0 (disabled). The testbench overrides this signal with a `force` when testing the feature. In hardware, the monitor is enabled when `debug_locked` is asserted AND `scan_mode` is deasserted. The monitor is disabled when debug is unlocked (to allow JTAG ICCM access and fake-ROM flows) and during scan mode (to prevent false transitions from clock-override activity on the ICCM banks).
+
+### KV monitor
+
+At each boot phase transition, the KV monitor validates that the expected DICE key slots are correctly populated. The monitor checks **only DICE derivation key slots** (0–9) — optional feature keys (Stable Owner Key, OCP Lock keys) are excluded from monitoring because they are conditionally derived and do not participate in the DICE trust chain. A mismatch triggers `kv_monitor_alert`, which escalates to `CPTRA_HW_ERROR_FATAL.kv_error[4]` and flushes all key entries.
+
+#### ROM->FMC checks (on `enter_fmc`)
+
+| Slot | Name | Expected dest_valid |
+| :--- | :--- | :------------------ |
+| 0 | SI_IDEV | AES_KEY |
+| 1 | SI_LDEV | AES_KEY |
+| 2 | KEY_LADDER | HMAC_KEY |
+| 6 | FMC_CDI | HMAC_KEY \| MLDSA_SEED \| ECC_SEED |
+| 7 | FMC_ECDSA | ECC_PKEY |
+| 8 | FMC_MLDSA | MLDSA_SEED |
+
+Additionally, per-slot crypto write counters verify **exact** expected derivation counts:
+- Slot 6 (FMC_CDI): == 4 writes (IDevID CDI + LDevID intermediate + LDevID CDI + FMC Alias CDI)
+- Slot 7 (FMC_ECDSA): == 2 writes (IDevID ECC keygen + FMC Alias ECC keygen)
+- Slot 8 (FMC_MLDSA): == 2 writes (IDevID MLDSA keygen + FMC Alias MLDSA keygen)
+
+An exact match (rather than a minimum threshold) detects both truncated DICE chains (too few writes, indicating a skipped derivation step) and glitch-replayed operations (too many writes, which could overwrite the final safe key with an earlier intermediate value such as raw UDS).
+
+Write counters are 3-bit saturating counters that reset only on hard reset (`cptra_pwrgood`) or `flush_keyvault`, persisting across warm and FW update resets. Since ROM does not re-derive DICE keys on warm or FW update reset, the counters retain their cold-boot values and pass the exact-match check on subsequent transitions.
+
+#### FMC->RT checks (on `enter_rt`)
+
+| Slot | Name | Expected dest_valid |
+| :--- | :--- | :------------------ |
+| 4 | RT_CDI | HMAC_KEY \| MLDSA_SEED \| ECC_SEED |
+| 5 | RT_ECDSA | ECC_PKEY |
+| 9 | RT_MLDSA | MLDSA_SEED |
+
+### KV enforcement
+
+Enforcement is applied continuously based on the current boot phase and atomically at transitions.
+
+#### Lock enforcement (continuous)
+
+| Condition | Slots affected | Action |
+| :-------- | :------------- | :----- |
+| `boot_flow_fmc` = True | 0, 1, 2, 6, 7, 8 | `lock_wr` asserted via hwset (HW-driven, cannot be cleared by SW) |
+| `boot_flow_rt` = True | 4, 5, 9 | `lock_wr` asserted via hwset |
+| `boot_flow_rt` = True | 6, 7, 8 | `lock_use` asserted via hwset (FMC keys cannot be used in RT) |
+
+The `lock_wr` and `lock_use` fields have `hwset` property in the register definition, allowing hardware to set them without firmware intervention. Once set, they can only be cleared by `core_only_rst_b` de-assertion.
+
+#### Slot clearing (atomic, on transition edge)
+
+**DICE slots** — unconditionally cleared or preserved at each transition:
+
+| Slot | Purpose | ROM→FMC | FMC→RT |
+| :--- | :------ | :------ | :----- |
+| 0 | SI_IDEV | Preserved | Preserved |
+| 1 | SI_LDEV | Preserved | Preserved |
+| 2 | KEY_LADDER | Preserved | Preserved |
+| 3 | TMP | Cleared | Cleared |
+| 4 | RT_CDI | Cleared | Preserved |
+| 5 | RT_ECDSA | Cleared | Preserved |
+| 6 | FMC_CDI | Preserved | Preserved |
+| 7 | FMC_ECDSA | Preserved | Preserved |
+| 8 | FMC_MLDSA | Preserved | Preserved |
+| 9 | RT_MLDSA | Cleared | Preserved |
+| 10–14 | Unused | Cleared | Cleared |
+
+**Conditionally-preserved slots** — behavior depends on active mode:
+
+| Slot | Purpose | Default (no optional features) | `stable_owner_key_en` | `ocp_lock_mode_en` |
+| :--- | :------ | :----------------------------- | :-------------------- | :----------------- |
+| 15 | Stable Owner Key | Cleared | Preserved | Cleared (mutually exclusive) |
+| 16 | MDK | Cleared | Cleared | Preserved |
+| 17–21 | Unused OCP range | Cleared | Cleared | Cleared |
+| 22 | HEK seed | Cleared | Cleared | Preserved |
+| 23 | MEK | Cleared | Cleared | **Always cleared** (DMA-accessible) |
+
+Clearing destroys the key data and resets `dest_valid` and `last_dword` for the affected slots.
+
+#### Conditional slot preservation
+
+Two optional Caliptra features populate KV slots that must survive boot transitions when the feature is active, but must be cleared when inactive. These slots are **not monitored** (no dest_valid checks, no write counters) — the monitor is exclusively for DICE keys. Only the enforcement block (slot clearing) handles them conditionally.
+
+**Stable Owner Key (Slot 15)**
+
+The Stable Owner Root Key is conditionally derived by ROM when all three conditions are met:
+
+- `SUBSYSTEM_MODE_en` = 1 (Caliptra operating in subsystem mode)
+- `OCP_LOCK_MODE_en` = 0 (OCP Lock feature is not active)
+- `SS_STRAP_GENERIC[3][0]` = 1 (SoC strap enabling the stable owner key feature)
+
+The combined signal `stable_owner_key_en` is computed in `soc_ifc_top` and routed to the Key Vault. When active, slot 15 is excluded from `boot_flow_key_clear` at both ROM-to-FMC and FMC-to-RT transitions. When inactive, slot 15 is cleared normally.
+
+**OCP Lock Keys (Slots 16 and 22)**
+
+When OCP Lock mode is enabled (`ocp_lock_mode_en` = 1 from the `ss_ocp_lock_en` strap), DOE populates slot 16 (MDK) and slot 22 (HEK seed) before ROM runs. FMC and RT firmware require these keys for EPK, VEK, and MEK derivation in OCP Lock flows.
+
+When `ocp_lock_mode_en` is active, slots 16 and 22 are excluded from clearing at both transitions. When inactive, they are cleared normally.
+
+**Slot 23 (MEK) is always cleared** regardless of `ocp_lock_mode_en`. MEK has `DMA_DATA` in its `dest_valid` (it is DMA-accessible for key release), making it a security risk if it persists across transitions. RT firmware re-derives MEK when needed during OCP Lock key release flows.
+
+Only the specific slots that ROM or FMC actually derive (16 and 22) are preserved — not the entire OCP Lock range (16–23). Slots 17–21 and 23 are always cleared.
+
+**Mutual exclusion**: Stable Owner Key and OCP Lock are mutually exclusive by construction — `stable_owner_key_en` includes `~OCP_LOCK_MODE_en` in its definition. When OCP Lock is enabled, slot 15 is always cleared even if `SS_STRAP_GENERIC[3][0]` = 1.
+
+#### Error escalation
+
+Any of the following trigger all key entries to be flushed:
+- `boot_flow_error` = MuBi4True
+- `kv_monitor_alert` (dest_valid mismatch or write count violation)
+- `kv_multi_write_err` (existing: multiple crypto engines writing simultaneously)
+
+The error is reported as `CPTRA_HW_ERROR_FATAL.kv_error[4]`, which is unmasked and always triggers an interrupt.
+
+### DOE lockdown
+
+Once the boot flow monitor detects that execution has transitioned to FMC or RT (i.e., `boot_flow_fmc` or `boot_flow_rt` is True), the DOE command register is forcibly cleared via `doe_cmd_lock`. This prevents any new de-obfuscation commands from being issued after the DICE key derivation phase is complete, closing the window for an attacker to re-derive secrets using the obfuscation key.
+
+### Error register summary
+
+| Register | Bit | Field | Trigger |
+| :------- | :-- | :---- | :------ |
+| CPTRA_HW_ERROR_FATAL | 4 | kv_error | Boot flow error OR KV monitor alert |
+| CPTRA_HW_ERROR_FATAL | 5 | shadow_storage_err | ICCM region shadow register storage fault |
+| CPTRA_HW_ERROR_NON_FATAL | 3 | shadow_update_err | ICCM region shadow register phase mismatch |
+
+### DICE slot assignments
+
+The following table documents the key vault slot assignments used by the DICE key derivation chain (defined in `kv_defines_pkg.sv`):
+
+| Slot | Constant | Purpose |
+| :--- | :------- | :------ |
+| 0 | KV_SLOT_SI_IDEV | Silicon IDevID private key |
+| 1 | KV_SLOT_SI_LDEV | Silicon LDevID private key |
+| 2 | KV_SLOT_KEY_LADDER | Key ladder intermediate |
+| 4 | KV_SLOT_RT_CDI | Runtime CDI |
+| 5 | KV_SLOT_RT_ECDSA | Runtime ECDSA private key |
+| 6 | KV_SLOT_FMC_CDI | FMC CDI (accumulates through DICE chain) |
+| 7 | KV_SLOT_FMC_ECDSA | FMC ECDSA private key |
+| 8 | KV_SLOT_FMC_MLDSA | FMC MLDSA private key |
+| 9 | KV_SLOT_RT_MLDSA | Runtime MLDSA private key |
+
+### Conditionally-preserved slot assignments
+
+The following slots are populated by optional features and conditionally preserved by enforcement (but not monitored):
+
+| Slot | Constant | Feature | Preserved when |
+| :--- | :------- | :------ | :------------- |
+| 15 | KV_SLOT_STABLE_OWNER | Stable Owner Root Key | `stable_owner_key_en` (subsystem mode, strap[3][0]=1, OCP Lock off) |
+| 16 | OCP_LOCK_RT_OBF_KEY_KV_SLOT | MDK (runtime obfuscation key) | `ocp_lock_mode_en` |
+| 22 | OCP_LOCK_HEK_SEED_KV_SLOT | HEK seed | `ocp_lock_mode_en` |
+| 23 | OCP_LOCK_MEK_KV_SLOT | MEK (key release) | **Never** (always cleared — DMA-accessible, security risk) |
+
+### ROM programming sequence
+
+ROM must perform the following steps before jumping to FMC:
+
+1. Complete all DICE key derivations (DOE decrypt, HMAC, ECC keygen, MLDSA keygen)
+2. Program ICCM region registers with 2-phase writes:
+   - Write `INTERNAL_ICCM_FMC_START_ADDR` twice with the same value
+   - Write `INTERNAL_ICCM_FMC_END_ADDR` twice with the same value
+   - Write `INTERNAL_ICCM_RT_START_ADDR` twice with the same value
+   - Write `INTERNAL_ICCM_RT_END_ADDR` twice with the same value
+3. Set `INTERNAL_ICCM_REGION_LOCK` (W1S) -- this arms the boot flow monitor
+4. Jump to FMC entry point in ICCM
+
+The first instruction fetch from the FMC region triggers the ROM->FMC transition, at which point the KV monitor validates slot state and enforcement atomically applies locks and clears.
+
+
 ## Data vault
 
 Data vault is a set of generic scratch pad registers with specific lock functionality and clearable on cold and warm resets.
@@ -2581,7 +2975,7 @@ The following hardware and ROM/FW enhancements support the OCP L.O.C.K. (a.k.a. 
 ### Additional Registers, Straps, and Macros for OCP LOCK
 
 - **`SS_OCP_LOCK_CTRL.LOCK_IN_PROGRESS`**  
-  A status/control bit used to enforce the new KeyVault (KV) rules required by OCP LOCK. Write-1-to-set, meaning that, once-enabled, OCP LOCK functionality will persist until the register is cleared by a cold reset. See the dedicated section below for details on the behaviors this register enables.
+  A status/control bit used to enforce the new key Vvult (KV) rules required by OCP LOCK. Write-1-to-set, meaning that, once-enabled, OCP LOCK functionality will persist until the register is cleared by a cold reset. See the dedicated section below for details on the behaviors this register enables.
 
 - **`ss_ocp_lock_en`** (constant-value input strap) with a corresponding bit in **`CPTRA_HW_CONFIG`** register named **`OCP_LOCK_MODE_en`**:
   - Enables Caliptra ROM to perform OCP LOCK operations (e.g., using DOE for HEK seed de-obfuscation, Key Release via AXI DMA).
@@ -2610,8 +3004,8 @@ Refer to the [Caliptra Integration Spec](https://github.com/chipsalliance/calipt
  - Once set, a value of 1 persists until the register is cleared by cold reset.
  
 **Enforcements/Effects**
-- Reserves **KeyVault slots 0–15** for *standard* use-cases.
-- Reserves **KeyVault slots 16–23** for *OCP LOCK* use-cases.
+- Reserves **key vault slots 0–15** for *standard* use-cases.
+- Reserves **key vault slots 16–23** for *OCP LOCK* use-cases.
   - Key Vault slot 16 (KV16) is reserved for holding the MDK
   - Key Vault slot 23 (KV23) is reserved for holding the MEK
 - Blocks interactions between *standard* slots and *LOCK* slots. This means that any crypto operation that uses a Key Vault input value (e.g. for Key, Block, Seed inputs) may not write the output to a Key Vault from a different region. E.g., When `SS_OCP_LOCK_CTRL.LOCK_IN_PROGRESS` is set, HMAC may not perform an operation that uses Key Vault slot 8 as BLOCK input and writes the output TAG to Key Vault slot 17.
@@ -2630,7 +3024,7 @@ Refer to the [Caliptra Integration Spec](https://github.com/chipsalliance/calipt
 
 ---
 
-### KeyVault Access Rules & Filtering (when `LOCK_IN_PROGRESS` is set)
+### Key Vault Access Rules & Filtering (when `LOCK_IN_PROGRESS` is set)
 
 - **KV23 (MEK destination)**: **write-restricted to AES only**.
 - **KV22 (HEK)**: **locked for writes until warm reset** (ROM requirement).
@@ -2670,7 +3064,7 @@ Caliptra's AXI DMA supports a hardware path to write **KV23 (MEK)** to the SoC v
 - Flush **AES ↔ KV** interface.
 
 **AES/KV/DMA Robustness**
-- **AES → KV write path:** The key can't be written to KeyVault unless key_size bytes are decrypted by AES.
+- **AES → KV write path:** The key can't be written to key vault unless key_size bytes are decrypted by AES.
 - Validate **DMA `key_size`**; **error** if `key_size > 512b`.
 - Avoid hangs when **`key_size` != KV read DWORD count**:
   - On KV reads, if `key_size` is **smaller** than the KV entry, **drop extra data** (do not push to FIFO).
@@ -2679,6 +3073,27 @@ Caliptra's AXI DMA supports a hardware path to write **KV23 (MEK)** to the SoC v
 - **Enable AES ↔ KV write path** only if `SS_OCP_LOCK_CTRL.LOCK_IN_PROGRESS` is set.
 
 
+
+## Fatal hardware errors
+
+The `CPTRA_HW_ERROR_FATAL` register aggregates all fatal hardware error conditions. Assertion of any bit drives the SoC `cptra_error_fatal` interrupt pin (unless the bit is masked by `internal_hw_error_fatal_mask`). Once the interrupt is asserted, clearing the register bit does **not** deassert the interrupt — only a Caliptra reset clears a fatal error interrupt. All fields are sticky (RW1C by Caliptra and SoC).
+
+| Bit | Field | Maskable | Trigger |
+| :-- | :---- | :------- | :------ |
+| 0 | iccm_ecc_unc | Yes (`mask_iccm_ecc_unc`) | Uncorrectable double-bit ECC error in ICCM |
+| 1 | dccm_ecc_unc | Yes (`mask_dccm_ecc_unc`) | Uncorrectable double-bit ECC error in DCCM |
+| 2 | nmi_pin | Yes (`mask_nmi_pin`) | NMI asserted by WDT Timer2 timeout |
+| 3 | crypto_err | No | Multiple concurrent cryptographic operations using the Key Vault |
+| 4 | kv_error | No | KV boot-flow monitor `dest_valid` mismatch or boot-flow error |
+| 5 | shadow_storage_err | No | ICCM region shadow-register storage fault (register/shadow corrupted) |
+| 6 | fsm_error | No | Sparse-encoded security FSM entered an invalid/illegal state (fault-injection/glitch detection) |
+| 31:7 | rsvd | — | Reserved |
+
+**Masking behavior:** Only `iccm_ecc_unc`, `dccm_ecc_unc`, and `nmi_pin` are maskable via the writable fields of `internal_hw_error_fatal_mask`. The remaining fields (`crypto_err`, `kv_error`, `shadow_storage_err`, `fsm_error`) are unmaskable; their corresponding mask bits are read-only zero. Firmware cannot suppress an already-triggered fatal interrupt by setting a mask bit.
+
+**`fsm_error` — sparse-FSM glitch detection:** Security-critical FSMs (for example, the mailbox FSM) are sparse-encoded with Hamming-distance-separated state values. If a fault-injection/glitch drives an FSM into an unused encoding, the sparse-FSM guard forces the machine to its error state and asserts `fsm_error`. This is an unmaskable, reset-only fatal error.
+
+The recoverable counterpart, `CPTRA_HW_ERROR_NON_FATAL`, aggregates non-fatal conditions (mailbox protocol violations, mailbox uncorrectable ECC, and the ICCM region shadow-register phase mismatch `shadow_update_err`); firmware may deassert `cptra_error_non_fatal` by clearing or masking all set non-fatal bits.
 
 ## Cryptographic blocks fatal and non-fatal errors
 

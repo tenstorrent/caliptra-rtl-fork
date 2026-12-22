@@ -364,7 +364,7 @@ void kv_hmac512(uint8_t key_id, uint8_t block_id, uint8_t tag_id){
     hmac512_tag.kv_id = tag_id;
     VPRINTF(LOW,"hmac tag kv id = %x\n", hmac512_tag.kv_id);
 
-    hmac512_flow(hmac512_key, hmac512_block, hmac512_lfsr_seed, hmac512_tag, TRUE);
+    hmac512_flow(hmac512_key, hmac512_block, hmac512_lfsr_seed, hmac512_tag, TRUE, TRUE);
 }
 
 //******************************************************************
@@ -403,7 +403,7 @@ void domain_separation(uint8_t key_id, uint8_t ecc_seed_id, uint8_t mldsa_seed_i
     hmac512_tag.kv_intf = TRUE;
     hmac512_tag.kv_id = ecc_seed_id;
 
-    hmac512_flow(hmac512_key, hmac512_block, hmac512_lfsr_seed, hmac512_tag, TRUE);
+    hmac512_flow(hmac512_key, hmac512_block, hmac512_lfsr_seed, hmac512_tag, TRUE, TRUE);
 
     uint32_t idevid_mldsa_key[] = {0x69646576, 0x69645F6D, 0x6C647361, 0x5F6B6579,
                                 0x80000000, 0x00000000, 0x00000000, 0x00000000,
@@ -425,7 +425,7 @@ void domain_separation(uint8_t key_id, uint8_t ecc_seed_id, uint8_t mldsa_seed_i
     hmac512_tag.kv_intf = TRUE;
     hmac512_tag.kv_id = mldsa_seed_id;
 
-    hmac512_flow(hmac512_key, hmac512_block, hmac512_lfsr_seed, hmac512_tag, TRUE);
+    hmac512_flow(hmac512_key, hmac512_block, hmac512_lfsr_seed, hmac512_tag, TRUE, TRUE);
 }
 
 void kv_ecc(uint8_t seed_id, uint8_t privkey_id){
@@ -545,12 +545,15 @@ void random_generator(uint8_t *uds_id, uint8_t *fe_id, uint8_t *hek_id, uint8_t 
     /* Intializes random number generator */  //TODO    
     srand(time);
 
+    //Pick random entries for DOE to use, never pick slot 23 it causes DOE FSM to hang
+    *uds_id = xorshift32() % 23;  // UDS kv id
+
     do {
-        *fe_id = xorshift32() % 24;   // FE kv id
+        *fe_id = xorshift32() % 23;   // FE kv id
     } while(*fe_id == *uds_id);
 
     do {
-        *hek_id = xorshift32() % 24; 
+        *hek_id = xorshift32() % 23; 
     } while((*hek_id == *uds_id) | 
             (*hek_id == *fe_id));
  

@@ -44,7 +44,7 @@ void write_hmac_reg(volatile uint32_t *base_addr, uint32_t *data, uint32_t size)
     }
 }
 
-void hmac384_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BOOL init){
+void hmac384_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BOOL init, BOOL last){
     uint8_t offset;
     volatile uint32_t * reg_ptr;
     uint8_t fail_cmd = 0x1;
@@ -66,19 +66,25 @@ void hmac384_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
             *reg_ptr++ = 0;
         }
 
-        // Check that HMAC KEY is loaded
-        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_VALID_MASK) == 0);
+        // Check that HMAC KEY is loaded (poll for valid or error)
+        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & (HMAC_REG_HMAC512_KV_RD_KEY_STATUS_VALID_MASK | HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK)) == 0);
 
-        if (key.exp_kv_err == TRUE) {
-            if((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK) != 0) {
-                VPRINTF(LOW, "Received expected err for HMAC key read from KV while OCP lock in progress\n");
+        if ((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK) != 0) {
+            if (key.exp_kv_err == TRUE) {
+                VPRINTF(LOW, "Received expected err for HMAC key read from KV\n");
             }
             else {
-                VPRINTF(ERROR, "Received unexpected success for HMAC key read from KV while OCP lock in progress\n");
+                VPRINTF(ERROR, "Received unexpected err for HMAC key read from KV\n");
                 SEND_STDOUT_CTRL(fail_cmd);
                 while(1);
             }
-
+        }
+        else {
+            if (key.exp_kv_err == TRUE) {
+                VPRINTF(ERROR, "Expected err but received success for HMAC key read from KV\n");
+                SEND_STDOUT_CTRL(fail_cmd);
+                while(1);
+            }
         }
 
     }
@@ -93,7 +99,7 @@ void hmac384_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
     }
 
     
-    if (block.kv_intf){
+    if (block.kv_intf & (key.exp_kv_err == FALSE)){
         // Program HMAC_BLOCK
         lsu_write_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL, HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_EN_MASK |
                                                             ((block.kv_id << HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_ENTRY_LOW) & HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_ENTRY_MASK));
@@ -104,15 +110,22 @@ void hmac384_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
             *reg_ptr++ = 0;
         }
 
-        // Check that HMAC BLOCK is loaded
-        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_VALID_MASK) == 0);
+        // Check that HMAC BLOCK is loaded (poll for valid or error)
+        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & (HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_VALID_MASK | HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK)) == 0);
 
-        if (block.exp_kv_err == TRUE) {
-            if((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK) != 0) {
-                VPRINTF(LOW, "Received expected err for HMAC block read from KV while OCP lock in progress\n");
+        if ((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK) != 0) {
+            if (block.exp_kv_err == TRUE) {
+                VPRINTF(LOW, "Received expected err for HMAC block read from KV\n");
             }
             else {
-                VPRINTF(ERROR, "Received unexpected success for HMAC block read from KV while OCP lock in progress\n");
+                VPRINTF(ERROR, "Received unexpected err for HMAC block read from KV\n");
+                SEND_STDOUT_CTRL(fail_cmd);
+                while(1);
+            }
+        }
+        else {
+            if (block.exp_kv_err == TRUE) {
+                VPRINTF(ERROR, "Expected err but received success for HMAC block read from KV\n");
                 SEND_STDOUT_CTRL(fail_cmd);
                 while(1);
             }
@@ -129,7 +142,7 @@ void hmac384_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
     // Program LFSR_SEED
     reg_ptr = (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_0;
     offset = 0;
-    while (reg_ptr <= (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_11) {
+    while (reg_ptr <= (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_5) {
         *reg_ptr++ = lfsr_seed.data[offset++];
     }
 
@@ -148,12 +161,36 @@ void hmac384_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
 
     // Enable HMAC core
     if (init) {
-        lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
-                                                (HMAC384_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        if (last) {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
+                                                    HMAC_REG_HMAC512_CTRL_LAST_MASK |
+                                                    (HMAC384_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
+        else {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
+                                                    (HMAC384_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
     }
     else {
-        lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
-                                                (HMAC384_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        if (last) {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
+                                                    HMAC_REG_HMAC512_CTRL_LAST_MASK |
+                                                    (HMAC384_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
+        else {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
+                                                    (HMAC384_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
+    }
+
+    // Verify engine did not start after KV read error
+    if (((key.kv_intf == TRUE) && (key.exp_kv_err == TRUE)) || ((block.kv_intf == TRUE) && (block.exp_kv_err == TRUE))) {
+        if ((lsu_read_32(CLP_HMAC_REG_HMAC512_STATUS) & HMAC_REG_HMAC512_STATUS_READY_MASK) == 0) {
+            VPRINTF(ERROR, "HMAC engine started after KV read error\n");
+            SEND_STDOUT_CTRL(fail_cmd);
+            while(1);
+        }
+        return;
     }
 
     // Try to toggle key vault controls during operation
@@ -193,7 +230,7 @@ void hmac384_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
     }
 }
 
-void hmac512_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BOOL init){
+void hmac512_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BOOL init, BOOL last){
     uint8_t offset;
     volatile uint32_t * reg_ptr;
     uint8_t fail_cmd = 0x1;
@@ -215,15 +252,22 @@ void hmac512_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
             *reg_ptr++ = 0;
         }
 
-        // Check that HMAC KEY is loaded
-        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_VALID_MASK) == 0);
+        // Check that HMAC KEY is loaded (poll for valid or error)
+        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & (HMAC_REG_HMAC512_KV_RD_KEY_STATUS_VALID_MASK | HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK)) == 0);
 
-        if (key.exp_kv_err == TRUE) {
-            if((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK) != 0) {
-                VPRINTF(LOW, "Received expected err for HMAC key read from KV while OCP lock in progress\n");
+        if ((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK) != 0) {
+            if (key.exp_kv_err == TRUE) {
+                VPRINTF(LOW, "Received expected err for HMAC key read from KV\n");
             }
             else {
-                VPRINTF(ERROR, "Received unexpected success for HMAC key read from KV while OCP lock in progress\n");
+                VPRINTF(ERROR, "Received unexpected err for HMAC key read from KV\n");
+                SEND_STDOUT_CTRL(fail_cmd);
+                while(1);
+            }
+        }
+        else {
+            if (key.exp_kv_err == TRUE) {
+                VPRINTF(ERROR, "Expected err but received success for HMAC key read from KV\n");
                 SEND_STDOUT_CTRL(fail_cmd);
                 while(1);
             }
@@ -239,7 +283,7 @@ void hmac512_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
         }
     }
 
-    if (block.kv_intf){
+    if (block.kv_intf & (key.exp_kv_err == FALSE)){
         // Program HMAC_BLOCK
         lsu_write_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL, HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_EN_MASK |
                                                             ((block.kv_id << HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_ENTRY_LOW) & HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_ENTRY_MASK));
@@ -250,15 +294,22 @@ void hmac512_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
             *reg_ptr++ = 0;
         }
 
-        // Check that HMAC BLOCK is loaded
-        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_VALID_MASK) == 0);
+        // Check that HMAC BLOCK is loaded (poll for valid or error)
+        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & (HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_VALID_MASK | HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK)) == 0);
 
-        if (block.exp_kv_err == TRUE) {
-            if((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK) != 0) {
-                VPRINTF(LOW, "Received expected err for HMAC block read from KV while OCP lock in progress\n");
+        if ((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK) != 0) {
+            if (block.exp_kv_err == TRUE) {
+                VPRINTF(LOW, "Received expected err for HMAC block read from KV\n");
             }
             else {
-                VPRINTF(ERROR, "Received unexpected success for HMAC block read from KV while OCP lock in progress\n");
+                VPRINTF(ERROR, "Received unexpected err for HMAC block read from KV\n");
+                SEND_STDOUT_CTRL(fail_cmd);
+                while(1);
+            }
+        }
+        else {
+            if (block.exp_kv_err == TRUE) {
+                VPRINTF(ERROR, "Expected err but received success for HMAC block read from KV\n");
                 SEND_STDOUT_CTRL(fail_cmd);
                 while(1);
             }
@@ -275,7 +326,7 @@ void hmac512_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
     // Program LFSR_SEED
     reg_ptr = (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_0;
     offset = 0;
-    while (reg_ptr <= (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_11) {
+    while (reg_ptr <= (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_5) {
         *reg_ptr++ = lfsr_seed.data[offset++];
     }
 
@@ -297,12 +348,36 @@ void hmac512_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
 
     // Enable HMAC core
     if (init) {
-        lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
-                                                (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        if (last) {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
+                                                    HMAC_REG_HMAC512_CTRL_LAST_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
+        else {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
     }
     else {
-        lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
-                                                (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        if (last) {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
+                                                    HMAC_REG_HMAC512_CTRL_LAST_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
+        else {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
+    }
+
+    // Verify engine did not start after KV read error
+    if (((key.kv_intf == TRUE) && (key.exp_kv_err == TRUE)) || ((block.kv_intf == TRUE) && (block.exp_kv_err == TRUE))) {
+        if ((lsu_read_32(CLP_HMAC_REG_HMAC512_STATUS) & HMAC_REG_HMAC512_STATUS_READY_MASK) == 0) {
+            VPRINTF(ERROR, "HMAC engine started after KV read error\n");
+            SEND_STDOUT_CTRL(fail_cmd);
+            while(1);
+        }
+        return;
     }
 
     // Try to toggle key vault controls during operation
@@ -343,7 +418,7 @@ void hmac512_flow(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BO
 }
 
 
-void hmac512_flow_return(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BOOL init, uint32_t* actual_tag){
+void hmac512_flow_return(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BOOL init, BOOL last, uint32_t* actual_tag){
     uint8_t offset;
     volatile uint32_t * reg_ptr;
     uint8_t fail_cmd = 0x1;
@@ -365,15 +440,22 @@ void hmac512_flow_return(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io 
             *reg_ptr++ = 0;
         }
 
-        // Check that HMAC KEY is loaded
-        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_VALID_MASK) == 0);
+        // Check that HMAC KEY is loaded (poll for valid or error)
+        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & (HMAC_REG_HMAC512_KV_RD_KEY_STATUS_VALID_MASK | HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK)) == 0);
 
-        if (key.exp_kv_err == TRUE) {
-            if((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK) != 0) {
-                VPRINTF(LOW, "Received expected err for HMAC key read from KV while OCP lock in progress\n");
+        if ((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_KEY_STATUS) & HMAC_REG_HMAC512_KV_RD_KEY_STATUS_ERROR_MASK) != 0) {
+            if (key.exp_kv_err == TRUE) {
+                VPRINTF(LOW, "Received expected err for HMAC key read from KV\n");
             }
             else {
-                VPRINTF(ERROR, "Received unexpected success for HMAC key read from KV while OCP lock in progress\n");
+                VPRINTF(ERROR, "Received unexpected err for HMAC key read from KV\n");
+                SEND_STDOUT_CTRL(fail_cmd);
+                while(1);
+            }
+        }
+        else {
+            if (key.exp_kv_err == TRUE) {
+                VPRINTF(ERROR, "Expected err but received success for HMAC key read from KV\n");
                 SEND_STDOUT_CTRL(fail_cmd);
                 while(1);
             }
@@ -390,7 +472,7 @@ void hmac512_flow_return(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io 
     }
 
     
-    if (block.kv_intf){
+    if (block.kv_intf & (key.exp_kv_err == FALSE)){
         // Program HMAC_BLOCK
         lsu_write_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL, HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_EN_MASK |
                                                             ((block.kv_id << HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_ENTRY_LOW) & HMAC_REG_HMAC512_KV_RD_BLOCK_CTRL_READ_ENTRY_MASK));
@@ -401,15 +483,22 @@ void hmac512_flow_return(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io 
             *reg_ptr++ = 0;
         }
 
-        // Check that HMAC BLOCK is loaded
-        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_VALID_MASK) == 0);
+        // Check that HMAC BLOCK is loaded (poll for valid or error)
+        while((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & (HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_VALID_MASK | HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK)) == 0);
 
-        if (block.exp_kv_err == TRUE) {
-            if((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK) != 0) {
-                VPRINTF(LOW, "Received expected err for HMAC block read from KV while OCP lock in progress\n");
+        if ((lsu_read_32(CLP_HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS) & HMAC_REG_HMAC512_KV_RD_BLOCK_STATUS_ERROR_MASK) != 0) {
+            if (block.exp_kv_err == TRUE) {
+                VPRINTF(LOW, "Received expected err for HMAC block read from KV\n");
             }
             else {
-                VPRINTF(ERROR, "Received unexpected success for HMAC block read from KV while OCP lock in progress\n");
+                VPRINTF(ERROR, "Received unexpected err for HMAC block read from KV\n");
+                SEND_STDOUT_CTRL(fail_cmd);
+                while(1);
+            }
+        }
+        else {
+            if (block.exp_kv_err == TRUE) {
+                VPRINTF(ERROR, "Expected err but received success for HMAC block read from KV\n");
                 SEND_STDOUT_CTRL(fail_cmd);
                 while(1);
             }
@@ -426,7 +515,7 @@ void hmac512_flow_return(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io 
     // Program LFSR_SEED
     reg_ptr = (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_0;
     offset = 0;
-    while (reg_ptr <= (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_11) {
+    while (reg_ptr <= (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_5) {
         *reg_ptr++ = lfsr_seed.data[offset++];
     }
 
@@ -447,12 +536,26 @@ void hmac512_flow_return(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io 
 
     // Enable HMAC core
     if (init) {
-        lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
-                                                (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        if (last) {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
+                                                    HMAC_REG_HMAC512_CTRL_LAST_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
+        else {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
     }
     else {
-        lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
-                                                (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        if (last) {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
+                                                    HMAC_REG_HMAC512_CTRL_LAST_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
+        else {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW));
+        }
     }
 
     // Try to toggle key vault controls during operation
@@ -482,7 +585,7 @@ void hmac512_flow_return(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io 
 }
 
 
-void hmac512_flow_csr(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BOOL init){
+void hmac512_flow_csr(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag, BOOL init, BOOL last){
     uint8_t offset;
     volatile uint32_t * reg_ptr;
     uint8_t fail_cmd = 0x1;
@@ -510,20 +613,36 @@ void hmac512_flow_csr(hmac_io key, hmac_io block, hmac_io lfsr_seed, hmac_io tag
     // Program LFSR_SEED
     reg_ptr = (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_0;
     offset = 0;
-    while (reg_ptr <= (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_11) {
+    while (reg_ptr <= (uint32_t*) CLP_HMAC_REG_HMAC512_LFSR_SEED_5) {
         *reg_ptr++ = lfsr_seed.data[offset++];
     }
 
     // Enable HMAC core
     if (init) {
-        lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
-                                                (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW) |
-                                                (HMAC_REG_HMAC512_CTRL_CSR_MODE_MASK));
+        if (last) {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
+                                                    HMAC_REG_HMAC512_CTRL_LAST_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW) |
+                                                    HMAC_REG_HMAC512_CTRL_CSR_MODE_MASK);
+        }
+        else {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_INIT_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW) |
+                                                    HMAC_REG_HMAC512_CTRL_CSR_MODE_MASK);
+        }
     }
     else {
-        lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
-                                                (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW) |
-                                                (HMAC_REG_HMAC512_CTRL_CSR_MODE_MASK));
+        if (last) {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
+                                                    HMAC_REG_HMAC512_CTRL_LAST_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW) |
+                                                    HMAC_REG_HMAC512_CTRL_CSR_MODE_MASK);
+        }
+        else {
+            lsu_write_32(CLP_HMAC_REG_HMAC512_CTRL, HMAC_REG_HMAC512_CTRL_NEXT_MASK |
+                                                    (HMAC512_MODE << HMAC_REG_HMAC512_CTRL_MODE_LOW) |
+                                                    HMAC_REG_HMAC512_CTRL_CSR_MODE_MASK);
+        }
     }
 
     
